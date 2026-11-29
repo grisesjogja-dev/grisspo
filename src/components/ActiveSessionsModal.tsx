@@ -242,7 +242,7 @@ export const ActiveSessionsModal: React.FC<ActiveSessionsModalProps> = ({ isOpen
                     <div className="flex items-center gap-3">
                       <div className="relative">
                         <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-slate-800 to-slate-700 text-white font-bold text-xs flex items-center justify-center uppercase shadow-sm">
-                          {session.name ? session.name.slice(0, 2) : 'GS'}
+                          {session.name ? session.name.slice(0, 2) : 'GSS'}
                         </div>
                         {/* Green Active Dot */}
                         <span className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center">

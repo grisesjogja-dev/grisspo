@@ -90,8 +90,8 @@ export const LandingLoginView: React.FC<LandingLoginViewProps> = () => {
 
           <div className="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-tr from-blue-600 to-amber-400 p-0.5 shadow-xl shadow-emerald-600/30 flex items-center justify-center mb-3">
             <div className="w-full h-full bg-slate-900 rounded-[14px] flex items-center justify-center">
-              <span className="font-black text-2xl text-transparent bg-clip-text bg-gradient-to-tr from-blue-400 to-amber-300">
-                GS
+              <span className="font-black text-xl tracking-tighter text-transparent bg-clip-text bg-gradient-to-tr from-blue-400 to-amber-300">
+                GSS
               </span>
             </div>
           </div>

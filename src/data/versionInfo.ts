@@ -6,12 +6,22 @@ export interface SystemUpdateRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = 'v1.9.14';
-export const APP_BUILD_DATE = '28 November 2026';
-export const APP_BUILD_CODE = '2026.11.28-v1.9.14';
-export const APP_RELEASE_NAME = 'Upload Bukti Pengeluaran Kas (JPEG, BMP, JPG, Maks. 1MB)';
+export const APP_VERSION = 'v1.9.15';
+export const APP_BUILD_DATE = '29 November 2026';
+export const APP_BUILD_CODE = '2026.11.29-v1.9.15';
+export const APP_RELEASE_NAME = 'Logo GSS & Fitur Cek History Jimpitanku di Kartu Tagihan Dashboard';
 
 export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
+  {
+    version: 'v1.9.15',
+    releaseDate: '29 November 2026',
+    releaseTitle: 'Logo GSS & Fitur Cek History Jimpitanku di Kartu Tagihan Dashboard',
+    badge: 'Terbaru',
+    highlights: [
+      'Pembaruan Logo GSS: Tulisan logo aplikasi pada header navigasi dan halaman login telah diperbarui dari "GS" menjadi "GSS".',
+      'Fitur Cek History Jimpitanku di Dashboard: Ditambahkan widget interaktif "Cek History Jimpitanku" pada kartu tagihan rumah di dashboard. Setiap warga dapat memilih tanggal tertentu dan langsung melihat nominal jimpitan rumah mereka yang tercatat pada tanggal tersebut.'
+    ]
+  },
   {
     version: 'v1.9.14',
     releaseDate: '28 November 2026',

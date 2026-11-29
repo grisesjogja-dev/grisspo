@@ -115,6 +115,18 @@ export const DashboardView: React.FC = () => {
 
   // Active dashboard tab: 'ringkasan' | 'loket' | 'riwayat'
   const [dashboardTab, setDashboardTab] = useState<'ringkasan' | 'loket' | 'riwayat'>('ringkasan');
+  const [lookupJimpitDate, setLookupJimpitDate] = useState<string>(() => getLocalDateString());
+
+  const lookupJimpitNominal = useMemo(() => {
+    if (!lookupJimpitDate || !currentUser.houseNumber) return 0;
+    const cleanUserHouse = currentUser.houseNumber.replace(/\s+/g, '').toUpperCase();
+    const report = jimpitReports.find((r) => r.date === lookupJimpitDate);
+    if (!report || !report.entries) return 0;
+    const matchEntry = report.entries.find(
+      (e) => e.houseNumber.replace(/\s+/g, '').toUpperCase() === cleanUserHouse
+    );
+    return matchEntry ? matchEntry.nominal : 0;
+  }, [jimpitReports, lookupJimpitDate, currentUser.houseNumber]);
 
   // Permission flags
   const isBendaharaOrAdmin = ['superadmin', 'sekretaris', 'bendahara1', 'bendahara2', 'admin_inventaris'].includes(currentUser.role);
@@ -1617,6 +1629,30 @@ Email Resmi Pengurus: grises.jogja@gmail.com`;
                     }`}>
                       {userTotalIuranSampahDeficit === 0 ? 'LUNAS' : `${userUnpaidMonthsCount} Bulan`}
                     </span>
+                  </div>
+
+                  {/* Cek History Jimpitanku by Date */}
+                  <div className="p-3 bg-slate-800/90 rounded-2xl border border-slate-700/80 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
+                        <Coins size={13} />
+                        <span>Cek History Jimpitanku</span>
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="date"
+                        value={lookupJimpitDate}
+                        onChange={(e) => setLookupJimpitDate(e.target.value)}
+                        className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-xs font-bold text-white focus:ring-2 focus:ring-emerald-500"
+                      />
+                      <div className="px-2.5 py-1.5 bg-slate-900/90 border border-slate-700 rounded-xl text-right flex flex-col justify-center">
+                        <span className="text-[9px] text-slate-400 block uppercase">Nominal Jimpit:</span>
+                        <span className="text-xs font-black text-amber-400">
+                          {lookupJimpitNominal > 0 ? `Rp ${lookupJimpitNominal.toLocaleString('id-ID')}` : 'Rp 0'}
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 </div>
 

@@ -179,8 +179,8 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-600 via-teal-600 to-amber-500 p-0.5 flex items-center justify-center shadow-lg shadow-emerald-500/20">
               <div className="w-full h-full bg-stone-900 rounded-[10px] flex items-center justify-center">
-                <span className="font-black text-transparent bg-clip-text bg-gradient-to-tr from-emerald-400 to-amber-300 text-lg">
-                  GS
+                <span className="font-black text-transparent bg-clip-text bg-gradient-to-tr from-emerald-400 to-amber-300 text-sm tracking-tighter">
+                  GSS
                 </span>
               </div>
             </div>
