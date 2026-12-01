@@ -1763,7 +1763,7 @@ Email Resmi Pengurus: grises.jogja@gmail.com`;
           )}
 
           {/* Key Metrics Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {/* Saldo Kas */}
             <div
               onClick={() => setActiveView('keuangan')}
@@ -1826,26 +1826,6 @@ Email Resmi Pengurus: grises.jogja@gmail.com`;
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
                 Operasional, Konsumsi, Perawatan & Kas Keluar
-              </div>
-            </div>
-
-            {/* Poin Loyalitas Anda */}
-            <div
-              onClick={() => setActiveView('poin')}
-              className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-amber-300 transition cursor-pointer"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500 uppercase">GRISS-Poin Anda</span>
-                <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
-                  <Award size={16} />
-                </div>
-              </div>
-              <div className="text-2xl font-black text-amber-600 mt-2">
-                {currentUser.points || 0} <span className="text-xs font-normal text-slate-400">Poin</span>
-              </div>
-              <div className="text-[11px] text-emerald-700 mt-1 font-semibold flex items-center gap-1">
-                <span>Tukarkan Benefit Bebas Iuran</span>
-                <ChevronRight size={11} />
               </div>
             </div>
           </div>
