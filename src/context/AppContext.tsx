@@ -2223,6 +2223,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem('grisspo_transactions', JSON.stringify(transactions));
   }, [transactions]);
 
+  // Deduplicate and cleanup any duplicate "Saldo Kas Awal" records (strictly 1 per month)
+  const hasCleanedSaldoDuplicatesRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (hasCleanedSaldoDuplicatesRef.current || transactions.length === 0) return;
+
+    const saldoTrxByMonth = new Map<string, Transaction[]>();
+    let foundDup = false;
+
+    transactions.forEach((t) => {
+      const cat = String(t.category || '').toLowerCase();
+      const desc = String(t.description || '').toLowerCase();
+      const isSaldo = cat.includes('saldo') || desc.includes('saldo kas awal');
+      if (isSaldo && t.date && t.date.length >= 7) {
+        const monthKey = t.date.slice(0, 7);
+        const list = saldoTrxByMonth.get(monthKey) || [];
+        if (list.length > 0) foundDup = true;
+        list.push(t);
+        saldoTrxByMonth.set(monthKey, list);
+      }
+    });
+
+    if (foundDup) {
+      hasCleanedSaldoDuplicatesRef.current = true;
+      const keepIds = new Set<string>();
+      const duplicateIds: string[] = [];
+
+      saldoTrxByMonth.forEach((list) => {
+        list.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+        keepIds.add(list[0].id);
+        for (let i = 1; i < list.length; i++) {
+          duplicateIds.push(list[i].id);
+        }
+      });
+
+      if (duplicateIds.length > 0) {
+        const newTrxs = transactions.filter(t => !duplicateIds.includes(t.id));
+        setTransactions(newTrxs);
+        localStorage.setItem('grisspo_transactions', JSON.stringify(newTrxs));
+        duplicateIds.forEach(id => {
+          deleteDoc(doc(db, 'keuangan_transaksi', id)).catch(() => {});
+        });
+      }
+    } else {
+      hasCleanedSaldoDuplicatesRef.current = true;
+    }
+  }, [transactions]);
+
   // Automatic monthly Saldo Kas Awal rollover (Every month at 00:01 WIB, Saldo Kas Awal follows previous month's ending balance)
   const hasRolloverCheckedRef = useRef<boolean>(false);
   useEffect(() => {
