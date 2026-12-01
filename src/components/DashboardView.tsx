@@ -1608,6 +1608,35 @@ Email Resmi Pengurus: grises.jogja@gmail.com`;
                 </div>
 
                 <div className="space-y-3 text-xs">
+                  {/* Jimpitan Rumah Status Card */}
+                  <div 
+                    onClick={() => setActiveView('jimpitan')}
+                    className="p-3.5 bg-slate-800/95 rounded-2xl border border-slate-700/80 flex items-center justify-between cursor-pointer hover:border-amber-400 transition"
+                  >
+                    <div>
+                      <span className="text-slate-400 text-[10px] font-bold uppercase block">Jimpitan Rumah {currentUser.houseNumber}</span>
+                      <span className="font-black text-amber-400 text-sm mt-0.5 block">
+                        Rp {userJimpitanPaid.toLocaleString('id-ID')}{' '}
+                        <span className="text-[11px] font-normal text-slate-400">
+                          {userJimpitanTarget > 0 ? `/ ${(userJimpitanTarget / 1000).toLocaleString('id-ID')}rb` : '• Non-Wajib'}
+                        </span>
+                      </span>
+                    </div>
+                    <div>
+                      {userJimpitanTarget === 0 ? (
+                        <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-slate-700 text-slate-300">NON-WAJIB</span>
+                      ) : userCurrentMonthJimpitanDeficit === 0 ? (
+                        <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-500/20 text-emerald-400 flex items-center gap-1">
+                          <CheckCircle2 size={12} /> LUNAS
+                        </span>
+                      ) : (
+                        <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-400">
+                          Kurang Rp {userCurrentMonthJimpitanDeficit.toLocaleString('id-ID')}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
                   <div className="p-3 bg-slate-800/90 rounded-2xl border border-slate-700/80 flex items-center justify-between">
                     <div>
                       <span className="text-slate-400 text-[11px] block">Kekurangan Jimpitan:</span>
@@ -1734,7 +1763,7 @@ Email Resmi Pengurus: grises.jogja@gmail.com`;
           )}
 
           {/* Key Metrics Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* Saldo Kas */}
             <div
               onClick={() => setActiveView('keuangan')}
@@ -1797,36 +1826,6 @@ Email Resmi Pengurus: grises.jogja@gmail.com`;
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
                 Operasional, Konsumsi, Perawatan & Kas Keluar
-              </div>
-            </div>
-
-            {/* Jimpitan Rumah Anda */}
-            <div
-              onClick={() => setActiveView('jimpitan')}
-              className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-amber-300 transition cursor-pointer"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500 uppercase">Jimpitan Rumah {currentUser.houseNumber}</span>
-                <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
-                  <Coins size={16} />
-                </div>
-              </div>
-              <div className="text-2xl font-black text-slate-900 mt-2">
-                Rp {userJimpitanPaid.toLocaleString('id-ID')}{' '}
-                <span className="text-xs font-normal text-slate-400">
-                  {userJimpitanTarget > 0 ? `/ ${(userJimpitanTarget / 1000).toLocaleString('id-ID')}rb` : '• Non-Wajib'}
-                </span>
-              </div>
-              <div className="text-[11px] mt-1 font-bold">
-                {userJimpitanTarget === 0 ? (
-                  <span className="text-slate-500">Status Rumah Non-Wajib Jimpitan</span>
-                ) : userCurrentMonthJimpitanDeficit === 0 ? (
-                  <span className="text-emerald-600 flex items-center gap-1">
-                    <CheckCircle2 size={12} /> LUNAS BULAN INI
-                  </span>
-                ) : (
-                  <span className="text-amber-600">Kurang Rp {userCurrentMonthJimpitanDeficit.toLocaleString('id-ID')}</span>
-                )}
               </div>
             </div>
 
