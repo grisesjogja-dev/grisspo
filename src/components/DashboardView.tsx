@@ -21,6 +21,7 @@ import {
   Clock,
   Key,
   TrendingUp,
+  TrendingDown,
   AlertOctagon,
   ChevronRight,
   Sparkles,
@@ -1733,14 +1734,14 @@ Email Resmi Pengurus: grises.jogja@gmail.com`;
           )}
 
           {/* Key Metrics Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
             {/* Saldo Kas */}
             <div
               onClick={() => setActiveView('keuangan')}
               className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-emerald-300 transition cursor-pointer"
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500 uppercase">Saldo Kas Paguyuban</span>
+                <span className="text-xs font-bold text-slate-500 uppercase">Saldo Kas Per Hari Ini (Cash & Bank)</span>
                 <div className="w-8 h-8 rounded-lg bg-blue-50 text-emerald-700 flex items-center justify-center">
                   <Wallet size={16} />
                 </div>
@@ -1767,7 +1768,7 @@ Email Resmi Pengurus: grises.jogja@gmail.com`;
               className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-emerald-300 transition cursor-pointer"
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500 uppercase">Total Pemasukan</span>
+                <span className="text-xs font-bold text-slate-500 uppercase">Pemasukan Bulan Ini</span>
                 <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
                   <Coins size={16} />
                 </div>
@@ -1777,6 +1778,25 @@ Email Resmi Pengurus: grises.jogja@gmail.com`;
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
                 Iuran, Sampah, Jimpitan, Fasum, Sumbangan & Saldo Awal
+              </div>
+            </div>
+
+            {/* Pengeluaran Bulan Ini */}
+            <div
+              onClick={() => setActiveView('keuangan')}
+              className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-rose-300 transition cursor-pointer"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-500 uppercase">Pengeluaran Bulan Ini</span>
+                <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
+                  <TrendingDown size={16} />
+                </div>
+              </div>
+              <div className="text-2xl font-black text-rose-600 mt-2">
+                Rp {totalExpense.toLocaleString('id-ID')}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                Operasional, Konsumsi, Perawatan & Kas Keluar
               </div>
             </div>
 
