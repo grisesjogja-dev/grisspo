@@ -2400,29 +2400,70 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [reconciledTransactions, residents]);
 
-  const totalIncome = useMemo(
-    () =>
-      reconciledTransactions
-        .filter((t) => {
-          const tp = String(t.type || '').trim().toLowerCase();
-          return tp === 'pemasukan' || tp === 'income';
-        })
-        .reduce((acc, t) => acc + (Number(t.amount) || 0), 0),
-    [reconciledTransactions]
-  );
+  // Current active month key calculation
+  const currentMonthKey = useMemo(() => {
+    const nowWib = new Date(Date.now() + 7 * 60 * 60 * 1000 + new Date().getTimezoneOffset() * 60 * 1000);
+    const currSysMonth = `${nowWib.getFullYear()}-${String(nowWib.getMonth() + 1).padStart(2, '0')}`;
+    const months = new Set<string>();
+    months.add(currSysMonth);
+    reconciledTransactions.forEach(t => {
+      if (t.date && t.date.length >= 7) months.add(t.date.slice(0, 7));
+    });
+    const sortedMonths = Array.from(months).sort();
+    return sortedMonths[sortedMonths.length - 1] || currSysMonth;
+  }, [reconciledTransactions]);
 
-  const totalExpense = useMemo(
-    () =>
-      reconciledTransactions
-        .filter((t) => {
-          const tp = String(t.type || '').trim().toLowerCase();
-          return tp === 'pengeluaran' || tp === 'expense';
-        })
-        .reduce((acc, t) => acc + (Number(t.amount) || 0), 0),
-    [reconciledTransactions]
-  );
+  const currentMonthTransactions = useMemo(() => {
+    return reconciledTransactions.filter(t => t.date && t.date.startsWith(currentMonthKey));
+  }, [reconciledTransactions, currentMonthKey]);
 
-  const currentBalance = totalIncome - totalExpense;
+  // Saldo Awal for current month: equals previous month ending balance (or Saldo Kas Awal transaction for this month)
+  const saldoAwalTotal = useMemo(() => {
+    const saldoTrx = reconciledTransactions.find(t => {
+      const cat = String(t.category || '').toLowerCase();
+      const desc = String(t.description || '').toLowerCase();
+      return (cat.includes('saldo') || desc.includes('saldo kas awal')) && t.date && t.date.startsWith(currentMonthKey);
+    });
+    if (saldoTrx) return Number(saldoTrx.amount) || 0;
+
+    const startDateStr = `${currentMonthKey}-01`;
+    let prevBal = 0;
+    reconciledTransactions.forEach(t => {
+      if (t.date && t.date < startDateStr) {
+        const tp = String(t.type || '').trim().toLowerCase();
+        const amt = Number(t.amount) || 0;
+        if (tp === 'pemasukan' || tp === 'income') prevBal += amt;
+        else if (tp === 'pengeluaran' || tp === 'expense') prevBal -= amt;
+      }
+    });
+    return prevBal;
+  }, [reconciledTransactions, currentMonthKey]);
+
+  const totalIncome = useMemo(() => {
+    let inc = 0;
+    currentMonthTransactions.forEach(t => {
+      const tp = String(t.type || '').trim().toLowerCase();
+      const cat = String(t.category || '').toLowerCase();
+      const desc = String(t.description || '').toLowerCase();
+      if ((tp === 'pemasukan' || tp === 'income') && !cat.includes('saldo') && !desc.includes('saldo kas awal')) {
+        inc += Number(t.amount) || 0;
+      }
+    });
+    return inc;
+  }, [currentMonthTransactions]);
+
+  const totalExpense = useMemo(() => {
+    let exp = 0;
+    currentMonthTransactions.forEach(t => {
+      const tp = String(t.type || '').trim().toLowerCase();
+      if (tp === 'pengeluaran' || tp === 'expense') {
+        exp += Number(t.amount) || 0;
+      }
+    });
+    return exp;
+  }, [currentMonthTransactions]);
+
+  const currentBalance = saldoAwalTotal + totalIncome - totalExpense;
 
   // Strict Password Validator
   // Rule: Setiap memilih role atau login wajib memasukkan password masing-masing

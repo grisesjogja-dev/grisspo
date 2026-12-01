@@ -49,35 +49,6 @@ export const KeuanganView: React.FC = () => {
 
   // 1. Comprehensive & bulletproof calculation of all financial metrics (100% audited):
   // Guarantees all income categories (iuran, sewa, sumbangan, jimpitan, sampah, lain-lain) are counted accurately
-  const auditedTotals = useMemo(() => {
-    let income = 0;
-    let expense = 0;
-    const incomeByCat: Record<string, number> = {};
-    const expenseByCat: Record<string, number> = {};
-
-    transactions.forEach((t) => {
-      const cleanType = String(t.type || '').trim().toLowerCase();
-      const numAmount = Number(t.amount) || 0;
-      const cat = String(t.category || 'Lain-lain Pemasukan').trim();
-
-      if (cleanType === 'pemasukan' || cleanType === 'income') {
-        income += numAmount;
-        incomeByCat[cat] = (incomeByCat[cat] || 0) + numAmount;
-      } else if (cleanType === 'pengeluaran' || cleanType === 'expense') {
-        expense += numAmount;
-        expenseByCat[cat] = (expenseByCat[cat] || 0) + numAmount;
-      }
-    });
-
-    return {
-      totalIncome: income,
-      totalExpense: expense,
-      currentBalance: income - expense,
-      incomeMap: incomeByCat,
-      expenseMap: expenseByCat
-    };
-  }, [transactions]);
-
   // Filters
   const [filterType, setFilterType] = useState<'ALL' | 'pemasukan' | 'pengeluaran'>('ALL');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
@@ -185,6 +156,29 @@ export const KeuanganView: React.FC = () => {
       totalTransactionCount: monthTrx.length
     };
   }, [transactions, selectedMonth]);
+
+  // 1. Comprehensive calculation based on selected month (monthlyReportData):
+  // Saldo Awal is previous month's ending balance; income/expense start at 0 and accumulate with transactions.
+  const auditedTotals = useMemo(() => {
+    const incomeByCat: Record<string, number> = {};
+    const expenseByCat: Record<string, number> = {};
+
+    monthlyReportData.incomeCategories.forEach(c => {
+      incomeByCat[c.category] = c.amount;
+    });
+    monthlyReportData.expenseCategories.forEach(c => {
+      expenseByCat[c.category] = c.amount;
+    });
+
+    return {
+      totalIncome: monthlyReportData.totalIncome,
+      totalExpense: monthlyReportData.totalExpense,
+      currentBalance: monthlyReportData.finalBalance,
+      saldoAwal: monthlyReportData.initialBalance,
+      incomeMap: incomeByCat,
+      expenseMap: expenseByCat
+    };
+  }, [monthlyReportData]);
 
   // Add Transaction Modal
   const [showAddModal, setShowAddModal] = useState(false);
