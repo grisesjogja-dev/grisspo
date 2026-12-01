@@ -625,7 +625,7 @@ export const KeuanganView: React.FC = () => {
               Rp {monthlyReportData.initialBalance.toLocaleString('id-ID')}
             </div>
             <div className="text-[10px] text-slate-500 mt-1">
-              Sebelum 1 {monthlyReportData.monthName}
+              Saldo akhir bulan sebelumnya
             </div>
           </div>
 
@@ -639,7 +639,7 @@ export const KeuanganView: React.FC = () => {
               +Rp {monthlyReportData.totalIncome.toLocaleString('id-ID')}
             </div>
             <div className="text-[10px] text-emerald-700 font-semibold mt-1">
-              {monthlyReportData.incomeCategories.reduce((acc, c) => acc + c.count, 0)} Transaksi Masuk
+              Pemasukan di bulan berjalan
             </div>
           </div>
 
@@ -653,7 +653,7 @@ export const KeuanganView: React.FC = () => {
               -Rp {monthlyReportData.totalExpense.toLocaleString('id-ID')}
             </div>
             <div className="text-[10px] text-red-700 font-semibold mt-1">
-              {monthlyReportData.expenseCategories.reduce((acc, c) => acc + c.count, 0)} Alokasi Biaya
+              Pengeluaran di bulan berjalan
             </div>
           </div>
 
@@ -667,7 +667,7 @@ export const KeuanganView: React.FC = () => {
               Rp {monthlyReportData.finalBalance.toLocaleString('id-ID')}
             </div>
             <div className="text-[10px] text-emerald-800 font-semibold mt-1">
-              Posisi Kas Per Akhir Bulan
+              Saldo Awal + Pemasukan - Pengeluaran
             </div>
           </div>
         </div>

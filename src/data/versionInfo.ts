@@ -6,12 +6,21 @@ export interface SystemUpdateRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = 'v1.9.15';
-export const APP_BUILD_DATE = '29 November 2026';
-export const APP_BUILD_CODE = '2026.11.29-v1.9.15';
-export const APP_RELEASE_NAME = 'Logo GSS & Fitur Cek History Jimpitanku di Kartu Tagihan Dashboard';
+export const APP_VERSION = 'v1.9.16';
+export const APP_BUILD_DATE = '30 November 2026';
+export const APP_BUILD_CODE = '2026.11.30-v1.9.16';
+export const APP_RELEASE_NAME = 'Penyelarasan Rumus Saldo Awal, Pemasukan, Pengeluaran & Saldo Akhir Bulanan';
 
 export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
+  {
+    version: 'v1.9.16',
+    releaseDate: '30 November 2026',
+    releaseTitle: 'Penyelarasan Rumus Saldo Awal, Pemasukan, Pengeluaran & Saldo Akhir Bulanan',
+    badge: 'Terbaru',
+    highlights: [
+      'Penyelarasan Rumus Akuntansi Kas Bulanan: Laporan kas bulanan disesuaikan secara presisi di mana Saldo Awal Bulan Berjalan merupakan Saldo Akhir Bulan Sebelumnya, Total Pemasukan dan Total Pengeluaran adalah mutasi transaksi di bulan berjalan, dan Saldo Akhir diperoleh dari rumus: Saldo Awal + Pemasukan - Pengeluaran.'
+    ]
+  },
   {
     version: 'v1.9.15',
     releaseDate: '29 November 2026',
