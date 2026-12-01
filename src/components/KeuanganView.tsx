@@ -111,10 +111,19 @@ export const KeuanganView: React.FC = () => {
       const cat = String(t.category || 'Lain-lain Pemasukan').trim();
 
       if (cleanType === 'pemasukan' || cleanType === 'income') {
-        mIncome += amt;
-        if (!incomeMap[cat]) incomeMap[cat] = { amount: 0, count: 0 };
-        incomeMap[cat].amount += amt;
-        incomeMap[cat].count += 1;
+        const catLower = cat.toLowerCase();
+        const descLower = String(t.description || '').toLowerCase();
+        const isSaldoAwal = catLower.includes('saldo') || descLower.includes('saldo kas awal');
+        let shouldCount = true;
+        if (isSaldoAwal && selectedMonth !== '2026-11') {
+          shouldCount = false;
+        }
+        if (shouldCount) {
+          mIncome += amt;
+          if (!incomeMap[cat]) incomeMap[cat] = { amount: 0, count: 0 };
+          incomeMap[cat].amount += amt;
+          incomeMap[cat].count += 1;
+        }
       } else if (cleanType === 'pengeluaran' || cleanType === 'expense') {
         mExpense += amt;
         if (!expenseMap[cat]) expenseMap[cat] = { amount: 0, count: 0 };

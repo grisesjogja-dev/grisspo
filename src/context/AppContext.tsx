@@ -2492,12 +2492,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const tp = String(t.type || '').trim().toLowerCase();
       const cat = String(t.category || '').toLowerCase();
       const desc = String(t.description || '').toLowerCase();
-      if ((tp === 'pemasukan' || tp === 'income') && !cat.includes('saldo') && !desc.includes('saldo kas awal')) {
-        inc += Number(t.amount) || 0;
+      if (tp === 'pemasukan' || tp === 'income') {
+        const isSaldoAwal = cat.includes('saldo') || desc.includes('saldo kas awal');
+        if (isSaldoAwal) {
+          if (currentMonthKey === '2026-11') {
+            inc += Number(t.amount) || 0;
+          }
+        } else {
+          inc += Number(t.amount) || 0;
+        }
       }
     });
     return inc;
-  }, [currentMonthTransactions]);
+  }, [currentMonthTransactions, currentMonthKey]);
 
   const totalExpense = useMemo(() => {
     let exp = 0;
