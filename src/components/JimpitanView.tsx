@@ -2096,7 +2096,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
                     const paid = r.jimpitanPaidMonth || 0;
                     const curDeficit = Math.max(0, resTarget - paid);
                     const prevDeficit = r.previousMonthsJimpitanDeficit || 0;
-                    const totalDeficit = curDeficit + prevDeficit;
+                    const totalDeficit = prevDeficit;
 
                     return (
                       <tr key={r.id} className="hover:bg-slate-50/80 transition">
