@@ -2270,60 +2270,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [transactions]);
 
-  // Automatic monthly Saldo Kas Awal rollover (Every month at 00:01 WIB, Saldo Kas Awal follows previous month's ending balance)
-  const hasRolloverCheckedRef = useRef<boolean>(false);
+  // Automatic monthly Jimpitan rollover (Every 1st of the month: reset current month jimpitan paid and accumulate deficit to previousMonthsJimpitanDeficit)
+  const hasJimpitanRolloverCheckedRef = useRef<boolean>(false);
   useEffect(() => {
-    if (hasRolloverCheckedRef.current || transactions.length === 0) return;
-    hasRolloverCheckedRef.current = true;
+    if (hasJimpitanRolloverCheckedRef.current || residents.length === 0) return;
+    hasJimpitanRolloverCheckedRef.current = true;
 
     const nowWib = new Date(Date.now() + 7 * 60 * 60 * 1000 + new Date().getTimezoneOffset() * 60 * 1000);
-    const year = nowWib.getFullYear();
-    const month = nowWib.getMonth() + 1;
-    const currMonthKey = `${year}-${String(month).padStart(2, '0')}`;
-    const startDateStr = `${currMonthKey}-01`;
+    const currYear = nowWib.getFullYear();
+    const currMonth = nowWib.getMonth() + 1;
+    const currMonthKey = `${currYear}-${String(currMonth).padStart(2, '0')}`;
 
-    let prevMonthEndingBalance = 0;
-    transactions.forEach((t) => {
-      if (t.date && t.date < startDateStr) {
-        const cleanType = String(t.type || '').trim().toLowerCase();
-        const amt = Number(t.amount) || 0;
-        if (cleanType === 'pemasukan' || cleanType === 'income') {
-          prevMonthEndingBalance += amt;
-        } else if (cleanType === 'pengeluaran' || cleanType === 'expense') {
-          prevMonthEndingBalance -= amt;
-        }
+    try {
+      const lastRolloverMonth = localStorage.getItem('grisspo_last_jimpit_rollover_month');
+      if (lastRolloverMonth !== currMonthKey) {
+        // Roll over previous month deficit and reset jimpitanPaidMonth for the new month
+        const updatedResidents = residents.map((r) => {
+          const target = getResidentJimpitanTarget(r);
+          const paid = r.jimpitanPaidMonth || 0;
+          const currentDeficit = target > 0 ? Math.max(0, target - paid) : 0;
+          const prevDeficit = r.previousMonthsJimpitanDeficit || 0;
+          const totalAccumulatedDeficit = prevDeficit + currentDeficit;
+
+          return {
+            ...r,
+            jimpitanPaidMonth: 0,
+            previousMonthsJimpitanDeficit: totalAccumulatedDeficit
+          };
+        });
+
+        setResidents(updatedResidents);
+        localStorage.setItem('grisspo_residents', JSON.stringify(updatedResidents));
+        localStorage.setItem('grisspo_last_jimpit_rollover_month', currMonthKey);
+        updatedResidents.forEach((res) => {
+          safeCloudWrite('warga', res.id, res).catch(() => {});
+        });
       }
-    });
-
-    const existingSaldoTrx = transactions.find(
-      (t) =>
-        (String(t.category || '').toLowerCase().includes('saldo') ||
-         String(t.description || '').toLowerCase().includes('saldo kas awal')) &&
-        t.date &&
-        t.date.startsWith(currMonthKey)
-    );
-
-    if (existingSaldoTrx) {
-      if (existingSaldoTrx.amount !== prevMonthEndingBalance && prevMonthEndingBalance > 0) {
-        updateTransaction({
-          ...existingSaldoTrx,
-          amount: prevMonthEndingBalance,
-          description: `Saldo Kas Awal ${currMonthKey} (Otomatis dari Saldo Akhir Bulan Lalu)`
-        }).catch(() => {});
-      }
-    } else if (prevMonthEndingBalance > 0) {
-      addTransaction({
-        type: 'pemasukan',
-        category: 'Saldo Kas Awal',
-        amount: prevMonthEndingBalance,
-        date: startDateStr,
-        description: `Saldo Kas Awal ${currMonthKey} (Otomatis dari Saldo Akhir Bulan Lalu)`,
-        recordedBy: 'Sistem Otomatis GSS',
-        userRole: 'superadmin',
-        sourceHouse: 'Paguyuban GSS'
-      }, { skipReceiptCreation: true }).catch(() => {});
-    }
-  }, [transactions]);
+    } catch {}
+  }, [residents]);
 
   useEffect(() => {
     localStorage.setItem('grisspo_forum_posts', JSON.stringify(forumPosts));
