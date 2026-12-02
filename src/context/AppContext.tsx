@@ -2504,25 +2504,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const currentBalance = saldoAwalTotal + totalIncome - totalExpense;
 
   // Strict Password Validator
-  // Rule: Setiap memilih role atau login wajib memasukkan password masing-masing
+  // Rule: Setiap memilih role atau login wajib memasukkan password masing-masing. Jika sudah mengganti password baru, wajib menggunakan password baru tersebut.
   const validateResidentPassword = (resident: Resident, passInput: string): boolean => {
     const cleanPass = passInput.trim();
     if (!cleanPass) return false;
 
-    // Standard accepted defaults: Griss123 or griss123
+    // If resident has set a custom password, ONLY allow the custom password (synced with Firebase real-time)
+    if (resident.password && resident.password.trim() !== '') {
+      return cleanPass === resident.password.trim();
+    }
+
+    // Standard accepted defaults if no custom password is set yet:
     if (cleanPass === 'Griss123' || cleanPass === 'griss123') return true;
 
-    // Individual role specific passwords:
-    // e.g. Beni123, Ahmad123, Robi123, Sony123
+    // Individual role specific default passwords:
     const namePass = `${resident.name.split(' ')[0].toLowerCase()}123`;
     if (cleanPass.toLowerCase() === namePass) return true;
 
     // Griss[NomorRumah] as password
     const housePass = `griss${resident.houseNumber.replace(/\s+/g, '').toLowerCase()}`;
     if (cleanPass.toLowerCase() === housePass) return true;
-
-    // Check custom password if set
-    if (resident.password && cleanPass === resident.password) return true;
 
     return false;
   };
