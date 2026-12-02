@@ -68,7 +68,10 @@ export const KeuanganView: React.FC = () => {
     return Array.from(set).sort().reverse();
   }, [transactions]);
 
-  const [selectedMonth, setSelectedMonth] = useState<string>('2026-11');
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
+    const nowWib = new Date(Date.now() + 7 * 60 * 60 * 1000 + new Date().getTimezoneOffset() * 60 * 1000);
+    return `${nowWib.getFullYear()}-${String(nowWib.getMonth() + 1).padStart(2, '0')}`;
+  });
   const [showMonthlyBreakdownTable, setShowMonthlyBreakdownTable] = useState(false);
 
   // Automatic monthly cash flow summary generator
