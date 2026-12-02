@@ -1639,13 +1639,13 @@ Email Resmi Pengurus: grises.jogja@gmail.com`;
 
                   <div className="p-3 bg-slate-800/90 rounded-2xl border border-slate-700/80 flex items-center justify-between">
                     <div>
-                      <span className="text-slate-400 text-[11px] block">Kekurangan Jimpitan:</span>
-                      <span className="font-black text-amber-400 text-sm">Rp {userTotalJimpitanDeficit.toLocaleString('id-ID')}</span>
+                      <span className="text-slate-400 text-[11px] block">Kekurangan Jimpitan (S.d Bulan Lalu):</span>
+                      <span className="font-black text-amber-400 text-sm">Rp {userPrevMonthJimpitanDeficit.toLocaleString('id-ID')}</span>
                     </div>
                     <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold ${
-                      userTotalJimpitanDeficit === 0 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'
+                      userPrevMonthJimpitanDeficit === 0 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'
                     }`}>
-                      {userTotalJimpitanDeficit === 0 ? 'LUNAS' : 'BELUM LUNAS'}
+                      {userPrevMonthJimpitanDeficit === 0 ? 'LUNAS' : 'BELUM LUNAS'}
                     </span>
                   </div>
 
