@@ -528,7 +528,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
 
   // --- STATE FOR TAB 3: LAPORAN BULANAN ---
   // Rumah status "kosong (ada pemilik)" dan "belum ada pemilik" TIDAK dimasukkan dalam daftar wajib jimpitan
-  const [selectedMonth, setSelectedMonth] = useState<string>('Oktober 2026');
+  const [selectedMonth, setSelectedMonth] = useState<string>('Desember 2026');
   const [monthlyBlockFilter, setMonthlyBlockFilter] = useState<'ALL' | 'A' | 'B' | 'C'>('ALL');
   const [monthlyStatusFilter, setMonthlyStatusFilter] = useState<'ALL' | 'LUNAS' | 'KURANG'>('ALL');
   const [monthlySearch, setMonthlySearch] = useState<string>('');
