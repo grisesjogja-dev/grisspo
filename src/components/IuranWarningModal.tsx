@@ -6,6 +6,7 @@ import {
   buildBendahara1WhatsAppUrl,
   openWhatsAppLink
 } from '../utils/security';
+import { getResidentIuranBreakdown } from '../utils/iuran';
 import {
   AlertTriangle,
   X,
@@ -53,7 +54,9 @@ export const IuranWarningModal: React.FC<IuranWarningModalProps> = ({ isOpen, on
   if (!isOpen || !resident || (!isOverdue && !paymentSuccess)) return null;
 
   const ben1 = getBendahara1Contact(residents);
-  const totalDue = unpaidMonths * monthlyFee;
+  const breakdown = getResidentIuranBreakdown(resident);
+  const partialPaidRp = Math.max(0, Number(resident.partialIuranCreditRp) || 0);
+  const totalDue = Math.max(0, unpaidMonths * monthlyFee - partialPaidRp);
   const monthListStr =
     resident.unpaidMonthNames && resident.unpaidMonthNames.length > 0
       ? resident.unpaidMonthNames.join(', ')
@@ -63,7 +66,7 @@ export const IuranWarningModal: React.FC<IuranWarningModalProps> = ({ isOpen, on
   const preWaText =
     `*KONFIRMASI PELUNASAN IURAN WARGA GSS 1*\n` +
     `Kepada Yth. Bendahara 1 (${ben1.name} - Rumah ${ben1.houseNumber})\n\n` +
-    `Saya *${resident.name}* (Rumah *${resident.houseNumber}*) mengonfirmasi rencana/pembayaran pelunasan tunggakan iuran bulanan:\n` +
+    `Saya *${resident.name}* (Rumah *${resident.houseNumber}*) mengonfirmasi rencana/pembayaran pelunasan tunggakan (${breakdown.categoryLabel}):\n` +
     `• Periode: ${unpaidMonths} Bulan (${monthListStr})\n` +
     `• Total Nominal: *Rp ${totalDue.toLocaleString('id-ID')}*\n` +
     `• Metode: Transfer Bank BRI 155801007310503 a/n Benisius Rahmat Basuki / Tunai\n\n` +
@@ -78,10 +81,11 @@ export const IuranWarningModal: React.FC<IuranWarningModalProps> = ({ isOpen, on
       const paidTotalAmount = totalDue;
       const paidMonthList = monthListStr;
 
-      const dynamicCategory =
-        monthlyFee >= 50000
-          ? 'Iuran Bulanan + Sampah (Rp 50.000)'
-          : 'Iuran Bulanan (Rp 25.000)';
+      const dynamicCategory = breakdown.hasIuranBulananSampah
+        ? 'Iuran Bulanan + Sampah (Rp 50.000)'
+        : breakdown.hasSewaParkir && !breakdown.hasIuranBulanan
+        ? 'Sewa Fasum (Rp 30.000/bln)'
+        : 'Iuran Bulanan (Rp 25.000)';
 
       // Record transaction into kas paguyuban (automatically clears proportional arrears & tracks appliedIuranCredits)
       await addTransaction({
@@ -89,7 +93,7 @@ export const IuranWarningModal: React.FC<IuranWarningModalProps> = ({ isOpen, on
         category: dynamicCategory,
         amount: paidTotalAmount,
         date: dateStr,
-        description: `Pelunasan Tunggakan Iuran Bulanan (${paidMonthsCount} Bulan: ${paidMonthList}) oleh ${resident.name} (${resident.houseNumber}) via ${paymentMethod === 'transfer' ? 'Transfer Bank BRI' : 'Tunai Bendahara'}`,
+        description: `Pelunasan Tunggakan ${breakdown.categoryLabel} (${paidMonthsCount} Bulan: ${paidMonthList}) oleh ${resident.name} (${resident.houseNumber}) via ${paymentMethod === 'transfer' ? 'Transfer Bank BRI' : 'Tunai Bendahara'}`,
         recordedBy: `${currentUser.name} (Mandiri via Portal)`,
         userRole: currentUser.role,
         sourceHouse: resident.houseNumber
@@ -361,7 +365,7 @@ export const IuranWarningModal: React.FC<IuranWarningModalProps> = ({ isOpen, on
                   <span>Ketentuan Tata Tertib Warga Perum GSS 2026:</span>
                 </div>
                 <p className="text-slate-600 leading-relaxed text-[11px]">
-                  Berdasarkan Tata Tertib 2026, tanggal jatuh tempo pembayaran iuran bulanan (Rp {monthlyFee.toLocaleString('id-ID')}/bln sesuai kategori warga) dan sewa lahan parkir adalah <strong>tanggal 28 setiap bulannya</strong>. Warga dengan tunggakan &ge; 2 bulan berturut-turut akan menerima notifikasi otomatis ke nomor WhatsApp dan dikenakan pembatasan sementara peminjaman aset inventaris serta fasilitas umum hingga seluruh tunggakan diselesaikan.
+                  Berdasarkan Tata Tertib 2026, batas waktu pembayaran sewa parkir (Rp 30.000/bln), iuran bulanan (Rp 25.000/bln), dan iuran bulanan + sampah (Rp 50.000/bln) (total kategori Anda: Rp {monthlyFee.toLocaleString('id-ID')}/bln) adalah <strong>tanggal 14 pukul 23.59 WIB setiap bulannya</strong>. Warga dengan tunggakan &ge; 2 bulan berturut-turut akan menerima notifikasi otomatis ke nomor WhatsApp dan dikenakan pembatasan sementara peminjaman aset inventaris serta fasilitas umum hingga seluruh tunggakan diselesaikan.
                 </p>
               </div>
 

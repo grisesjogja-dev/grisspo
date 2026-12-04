@@ -238,18 +238,31 @@ export function isIuranPaymentRecord(options: {
     return true;
   }
 
-  if (pType === 'sewa_fasum' || catL.includes('fasum') || pType === 'sumbangan_sukarela' || catL.includes('sumbangan')) {
+  if (pType === 'sumbangan_sukarela' || catL.includes('sumbangan')) {
     return descL.includes('iuran') || descL.includes('tunggakan');
   }
 
-  // For 'Lain-lain Pemasukan' or 'pemasukan_lain', detect iuran/payment/arrears settlements
+  if (pType === 'sewa_fasum' || catL.includes('fasum')) {
+    return (
+      catL.includes('parkir') ||
+      descL.includes('parkir') ||
+      descL.includes('carport') ||
+      descL.includes('sewa lahan') ||
+      descL.includes('iuran') ||
+      descL.includes('tunggakan')
+    );
+  }
+
+  // For 'Lain-lain Pemasukan' or 'pemasukan_lain', detect iuran/parkir/arrears settlements
   return (
     descL.includes('iuran') ||
     descL.includes('tunggakan') ||
     descL.includes('pelunasan') ||
     descL.includes('lunas') ||
     descL.includes('bayar') ||
-    descL.includes('sampah')
+    descL.includes('sampah') ||
+    descL.includes('parkir') ||
+    descL.includes('carport')
   );
 }
 
@@ -353,21 +366,35 @@ export function applyIuranPaymentToResident(
 ): { updatedResident: Resident; paidMonths: number; changed: boolean } {
   const monthlyFee = getResidentMonthlyFee(resident) || fallbackFee || 25000;
   const existingCredits = { ...(resident.appliedIuranCredits || {}) };
+  const existingPartialMap = { ...(resident.appliedIuranPartialRp || {}) };
   const prevCredit = existingCredits[paymentId] || 0;
-  const currentUnpaid = resident.iuranUnpaidMonths ?? (resident.monthlyIuranPaid ? 0 : 1);
-  const baseUnpaid = currentUnpaid + prevCredit;
+  const prevPartialRp = existingPartialMap[paymentId] || 0;
+  const currentUnpaid = resident.iuranUnpaidMonths ?? (getResidentMonthlyFee(resident) > 0 && !resident.monthlyIuranPaid ? 1 : 0);
+  const currentPartialPool = Math.max(0, Number(resident.partialIuranCreditRp) || 0);
+
+  // Restore base debt state prior to this paymentId
+  const baseTotalRp = currentUnpaid * monthlyFee + Math.max(0, prevPartialRp) - currentPartialPool;
+  const clampedBasePoolRp = Math.max(0, currentUnpaid * monthlyFee + prevCredit * monthlyFee - Math.max(0, currentPartialPool - prevPartialRp));
+  const baseUnpaidMonths = currentUnpaid + prevCredit;
 
   let newCredit = 0;
-  if (paidAmount > 0 && monthlyFee > 0 && baseUnpaid > 0) {
-    const totalBaseArrears = baseUnpaid * monthlyFee;
-    if (paidAmount >= totalBaseArrears) {
-      newCredit = baseUnpaid;
-    } else {
-      newCredit = Math.min(baseUnpaid, Math.floor(paidAmount / monthlyFee));
-    }
+  let nextPartialPool = Math.max(0, currentPartialPool - prevPartialRp);
+  let newPartialContribution = 0;
+
+  if (paidAmount > 0 && monthlyFee > 0 && (baseUnpaidMonths > 0 || clampedBasePoolRp > 0)) {
+    const totalAvailableRp = nextPartialPool + paidAmount;
+    const maxCoverMonths = baseUnpaidMonths;
+    const earnedMonths = Math.min(maxCoverMonths, Math.floor(totalAvailableRp / monthlyFee));
+    newCredit = earnedMonths;
+    const remainingRp = totalAvailableRp - earnedMonths * monthlyFee;
+    const maxPossiblePartial = Math.max(0, (maxCoverMonths - earnedMonths) * monthlyFee - 1);
+    nextPartialPool = maxCoverMonths - earnedMonths > 0 ? Math.min(maxPossiblePartial, remainingRp) : 0;
+    newPartialContribution = nextPartialPool;
+  } else {
+    void baseTotalRp;
   }
 
-  const nextUnpaid = Math.max(0, baseUnpaid - newCredit);
+  const nextUnpaid = Math.max(0, baseUnpaidMonths - newCredit);
   const currentNames = resident.unpaidMonthNames || [];
   let nextNames: string[] = [];
   if (nextUnpaid > 0) {
@@ -384,11 +411,18 @@ export function applyIuranPaymentToResident(
     delete existingCredits[paymentId];
   }
 
-  const nextPaidFlag = nextUnpaid === 0 ? true : paidAmount >= monthlyFee && baseUnpaid === 0 ? true : false;
+  if (newPartialContribution > 0) {
+    existingPartialMap[paymentId] = newPartialContribution;
+  } else {
+    delete existingPartialMap[paymentId];
+  }
+
+  const nextPaidFlag = nextUnpaid === 0 ? true : paidAmount >= monthlyFee && baseUnpaidMonths === 0 ? true : false;
   const changed =
     nextUnpaid !== (resident.iuranUnpaidMonths ?? 0) ||
     nextPaidFlag !== resident.monthlyIuranPaid ||
     prevCredit !== newCredit ||
+    nextPartialPool !== currentPartialPool ||
     nextNames.length !== currentNames.length;
 
   const updatedResident: Resident = {
@@ -396,7 +430,9 @@ export function applyIuranPaymentToResident(
     monthlyIuranPaid: nextPaidFlag,
     iuranUnpaidMonths: nextUnpaid,
     unpaidMonthNames: nextNames,
-    appliedIuranCredits: existingCredits
+    partialIuranCreditRp: nextPartialPool,
+    appliedIuranCredits: existingCredits,
+    appliedIuranPartialRp: existingPartialMap
   };
 
   return { updatedResident, paidMonths: newCredit, changed };
@@ -410,18 +446,24 @@ export function revertIuranPaymentFromResident(
   paymentId: string
 ): { updatedResident: Resident; changed: boolean } {
   const existingCredits = { ...(resident.appliedIuranCredits || {}) };
+  const existingPartialMap = { ...(resident.appliedIuranPartialRp || {}) };
   const prevCredit = existingCredits[paymentId] || 0;
-  if (prevCredit <= 0) {
+  const prevPartial = existingPartialMap[paymentId] || 0;
+  if (prevCredit <= 0 && prevPartial <= 0) {
     return { updatedResident: resident, changed: false };
   }
 
   delete existingCredits[paymentId];
+  delete existingPartialMap[paymentId];
   const nextUnpaid = (resident.iuranUnpaidMonths || 0) + prevCredit;
+  const nextPartial = Math.max(0, (resident.partialIuranCreditRp || 0) - prevPartial);
   const updatedResident: Resident = {
     ...resident,
     iuranUnpaidMonths: nextUnpaid,
     monthlyIuranPaid: nextUnpaid === 0,
-    appliedIuranCredits: existingCredits
+    partialIuranCreditRp: nextPartial,
+    appliedIuranCredits: existingCredits,
+    appliedIuranPartialRp: existingPartialMap
   };
 
   return { updatedResident, changed: true };
@@ -634,6 +676,7 @@ export function openWhatsAppLink(url: string): void {
  */
 export function getResidentUnpaidMonthsCount(resident?: Resident | null): number {
   if (!resident) return 0;
+  if (getResidentMonthlyFee(resident) <= 0) return 0;
   return resident.iuranUnpaidMonths ?? (resident.monthlyIuranPaid ? 0 : 1);
 }
 

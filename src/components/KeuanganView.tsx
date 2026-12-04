@@ -4,6 +4,7 @@ import { Transaction, IncomeCategory, ExpenseCategory } from '../types';
 import { DetailToggle } from './DetailToggle';
 import { exportFinanceToPDF, exportFinanceToExcel, exportMonthlyKasSummaryPDF } from '../utils/exportUtils';
 import { permissions, verifyTransactionIntegrity, getResidentJimpitanTarget, isResidentJimpitanObliged, findResidentForPayment } from '../utils/security';
+import { computePaguyubanIuranArrearsSummary, IURAN_DEADLINE_TEXT } from '../utils/iuran';
 import {
   ReceiptText,
   TrendingUp,
@@ -73,6 +74,9 @@ export const KeuanganView: React.FC = () => {
     return `${nowWib.getFullYear()}-${String(nowWib.getMonth() + 1).padStart(2, '0')}`;
   });
   const [showMonthlyBreakdownTable, setShowMonthlyBreakdownTable] = useState(false);
+  const [showIuranArrearsTable, setShowIuranArrearsTable] = useState(false);
+
+  const iuranArrearsSummary = useMemo(() => computePaguyubanIuranArrearsSummary(residents), [residents]);
 
   // Automatic monthly cash flow summary generator
   const monthlyReportData = useMemo(() => {
@@ -165,9 +169,10 @@ export const KeuanganView: React.FC = () => {
       incomeCategories,
       expenseCategories,
       transactions: monthTrx,
-      totalTransactionCount: monthTrx.length
+      totalTransactionCount: monthTrx.length,
+      iuranArrearsSummary
     };
-  }, [transactions, selectedMonth]);
+  }, [transactions, selectedMonth, iuranArrearsSummary]);
 
   // 1. Comprehensive calculation based on selected month (monthlyReportData):
   // Saldo Awal is previous month's ending balance; income/expense start at 0 and accumulate with transactions.
@@ -425,7 +430,16 @@ export const KeuanganView: React.FC = () => {
             )}
 
             <button
-              onClick={() => exportFinanceToPDF(filteredTransactions, 'Buku Kas Paguyuban GSS 1', auditedTotals.totalIncome, auditedTotals.totalExpense, auditedTotals.currentBalance)}
+              onClick={() =>
+                exportFinanceToPDF(
+                  filteredTransactions,
+                  'Buku Kas Paguyuban GSS 1',
+                  auditedTotals.totalIncome,
+                  auditedTotals.totalExpense,
+                  auditedTotals.currentBalance,
+                  iuranArrearsSummary
+                )
+              }
               className="px-4 py-2.5 bg-blue-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-md flex items-center gap-1.5 transition"
             >
               <FileDown size={15} />
@@ -433,7 +447,13 @@ export const KeuanganView: React.FC = () => {
             </button>
 
             <button
-              onClick={() => exportFinanceToExcel(filteredTransactions, auditedTotals.currentBalance)}
+              onClick={() =>
+                exportFinanceToExcel(
+                  filteredTransactions,
+                  auditedTotals.currentBalance,
+                  iuranArrearsSummary
+                )
+              }
               className="px-4 py-2.5 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold rounded-xl shadow-md flex items-center gap-1.5 transition"
             >
               <FileSpreadsheet size={15} />
@@ -564,6 +584,118 @@ export const KeuanganView: React.FC = () => {
             </span>
           </div>
         </div>
+      </div>
+
+      {/* Rekap Integrasi Tunggakan Kewajiban Warga (Sewa Parkir, Iuran Bulanan, Iuran Bulanan + Sampah) */}
+      <div className="bg-rose-50/75 border border-rose-200 rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 mb-1">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-900 text-[10px] font-extrabold uppercase tracking-wider">
+                <AlertTriangle size={12} className="text-rose-700" />
+                <span>Piutang &amp; Tunggakan Kewajiban Warga</span>
+              </span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-900 text-amber-300 text-[10px] font-bold">
+                <Calendar size={11} />
+                <span>Batas Bayar: {IURAN_DEADLINE_TEXT} / bln</span>
+              </span>
+            </div>
+            <h3 className="text-sm font-black text-slate-900">
+              Tunggakan Sewa Parkir, Iuran Bulanan &amp; Iuran Bulanan + Sampah ({iuranArrearsSummary.totalDelinquentHouses} Rumah Belum Lunas)
+            </h3>
+            <p className="text-[11px] text-slate-600 mt-0.5">
+              Tagihan otomatis masuk ke laporan keuangan apabila warga belum tercatat membayar sampai <strong>tanggal 14 pukul 23:59 WIB</strong> setiap bulannya.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0">
+            <div className="bg-white px-3 py-2 rounded-xl border border-rose-200">
+              <span className="text-[10px] font-bold text-rose-700 block">Total Tunggakan</span>
+              <span className="text-xs sm:text-sm font-black text-rose-600">
+                Rp {iuranArrearsSummary.totalArrearsAmount.toLocaleString('id-ID')}
+              </span>
+            </div>
+            <div className="bg-white px-3 py-2 rounded-xl border border-purple-200">
+              <span className="text-[10px] font-bold text-purple-700 block">Sewa Parkir (30rb)</span>
+              <span className="text-xs sm:text-sm font-black text-purple-700">
+                Rp {iuranArrearsSummary.totalSewaParkirArrears.toLocaleString('id-ID')}
+              </span>
+            </div>
+            <div className="bg-white px-3 py-2 rounded-xl border border-emerald-200">
+              <span className="text-[10px] font-bold text-emerald-700 block">Bulanan (25rb)</span>
+              <span className="text-xs sm:text-sm font-black text-emerald-700">
+                Rp {iuranArrearsSummary.totalIuranBulananArrears.toLocaleString('id-ID')}
+              </span>
+            </div>
+            <div className="bg-white px-3 py-2 rounded-xl border border-amber-200">
+              <span className="text-[10px] font-bold text-amber-800 block">Bulanan+Sampah (50rb)</span>
+              <span className="text-xs sm:text-sm font-black text-amber-700">
+                Rp {iuranArrearsSummary.totalIuranBulananSampahArrears.toLocaleString('id-ID')}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between pt-2 border-t border-rose-200/70">
+          <span className="text-[11px] font-semibold text-slate-600">
+            {iuranArrearsSummary.rows.length > 0
+              ? `Menampilkan ${iuranArrearsSummary.rows.length} rumah dengan tunggakan (juga tercetak otomatis di Ekspor PDF & Excel)`
+              : 'Seluruh warga sudah melunasi kewajiban bulan berjalan / sebelum jatuh tempo.'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowIuranArrearsTable((v) => !v)}
+            className="text-xs font-bold text-rose-700 hover:text-rose-900 flex items-center gap-1 transition"
+          >
+            <span>{showIuranArrearsTable ? 'Sembunyikan Daftar Penunggak' : 'Lihat Daftar Tunggakan Warga'}</span>
+            <ChevronRight size={14} className={`transition-transform ${showIuranArrearsTable ? 'rotate-90' : ''}`} />
+          </button>
+        </div>
+
+        {showIuranArrearsTable && (
+          <div className="overflow-x-auto bg-white rounded-xl border border-rose-200">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-rose-50 text-slate-700 font-bold border-b border-rose-200">
+                  <th className="py-2.5 px-3 w-10 text-center">No</th>
+                  <th className="py-2.5 px-3">Rumah</th>
+                  <th className="py-2.5 px-3">Nama Warga</th>
+                  <th className="py-2.5 px-3">Kategori Kewajiban</th>
+                  <th className="py-2.5 px-3 text-center">Lama</th>
+                  <th className="py-2.5 px-3">Bulan Menunggak</th>
+                  <th className="py-2.5 px-3 text-right">Total Tunggakan</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {iuranArrearsSummary.rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-5 text-center text-emerald-700 font-bold">
+                      Tidak ada tunggakan Sewa Parkir, Iuran Bulanan, maupun Iuran Bulanan + Sampah!
+                    </td>
+                  </tr>
+                ) : (
+                  iuranArrearsSummary.rows.map((row, idx) => (
+                    <tr key={row.resident.id} className="hover:bg-rose-50/40">
+                      <td className="py-2 px-3 text-center text-slate-400 font-bold">{idx + 1}</td>
+                      <td className="py-2 px-3 font-mono font-bold text-emerald-800">{row.resident.houseNumber}</td>
+                      <td className="py-2 px-3 font-bold text-slate-900">{row.resident.name}</td>
+                      <td className="py-2 px-3 text-slate-700">{row.breakdown.categoryLabel}</td>
+                      <td className="py-2 px-3 text-center">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${row.unpaidMonths >= 2 ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}>
+                          {row.unpaidMonths} Bln
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 text-slate-600">{row.unpaidMonthNames.join(', ')}</td>
+                      <td className="py-2 px-3 text-right font-black text-rose-600 whitespace-nowrap">
+                        Rp {row.totalArrears.toLocaleString('id-ID')}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* FITUR UTAMA: LAPORAN RINGKASAN KAS BULANAN OTOMATIS & EKSPOR PDF */}
@@ -1223,7 +1355,11 @@ export const KeuanganView: React.FC = () => {
                         .filter((c) => c !== 'Saldo Kas Awal' || currentUser.role === 'superadmin')
                         .map((c) => (
                           <option key={c} value={c}>
-                            {c === 'Saldo Kas Awal' ? '⭐️ Saldo Kas Awal (Superadmin)' : c}
+                            {c === 'Saldo Kas Awal'
+                              ? '⭐️ Saldo Kas Awal (Superadmin)'
+                              : c === 'Sewa Fasum (Rp 30.000/bln)'
+                              ? 'Sewa Lahan Parkir / Fasum (Rp 30.000/bln)'
+                              : c}
                           </option>
                         ))
                     : expenseCategories.map((c) => (

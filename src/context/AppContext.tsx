@@ -85,6 +85,11 @@ import {
   buildReconciledResidentsJimpitan,
   normalizeHouseKey
 } from '../utils/jimpitan';
+import {
+  reconcileMonthlyIuranDeadlineArrears,
+  getResidentIuranBreakdown,
+  IURAN_DEADLINE_TEXT
+} from '../utils/iuran';
 
 // Helper to recursively remove undefined values before writing to Firestore
 function sanitizeForFirestore<T>(obj: T): T {
@@ -171,7 +176,9 @@ export function mapPaymentTypeToCategory(
     case 'iuran_bulanan_sampah':
       return 'Iuran Bulanan + Sampah (Rp 50.000)';
     case 'sewa_fasum':
-      return n.includes('30.000') ? 'Sewa Fasum (Rp 30.000/bln)' : 'Sewa Fasum';
+      return n.includes('30.000') || n.includes('parkir') || n.includes('carport')
+        ? 'Sewa Fasum (Rp 30.000/bln)'
+        : 'Sewa Fasum';
     case 'sumbangan_sukarela':
       return 'Sumbangan Sukarela';
     default: {
@@ -179,7 +186,10 @@ export function mapPaymentTypeToCategory(
       if (n.includes('sampah') && n.includes('bulanan')) return 'Iuran Bulanan + Sampah (Rp 50.000)';
       if (n.includes('sampah')) return 'Iuran Sampah (Rp 25.000)';
       if (n.includes('bulanan') || n.includes('iuran')) return 'Iuran Bulanan (Rp 25.000)';
-      if (n.includes('fasum')) return n.includes('30.000') ? 'Sewa Fasum (Rp 30.000/bln)' : 'Sewa Fasum';
+      if (n.includes('fasum') || n.includes('parkir') || n.includes('carport'))
+        return n.includes('30.000') || n.includes('parkir') || n.includes('carport')
+          ? 'Sewa Fasum (Rp 30.000/bln)'
+          : 'Sewa Fasum';
       if (n.includes('sumbangan')) return 'Sumbangan Sukarela';
       if (n.includes('jimpit')) return 'Pemasukan Jimpitan Bulanan';
       return 'Lain-lain Pemasukan';
@@ -2563,19 +2573,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (cloudRolloverDoneForMonthRef.current === currMonthKey) {
       // Subsequent cloud snapshots: keep preNovJimpitanDeficit <-> previousMonthsJimpitanDeficit synced
+      // AND check monthly iuran/parkir deadline (tanggal 14 pukul 23:59 WIB)
+      let nextResidentsList = residentsRef.current;
+      const modifiedMap = new Map<string, Resident>();
+
       const quickReconcile = buildReconciledResidentsJimpitan(
-        residentsRef.current,
+        nextResidentsList,
         jimpitReportsRef.current,
         transactionsRef.current,
         currMonthKey,
         { rebuildPrevDeficitFromLedger: false, ledgerAlreadyV2Plus: true }
       );
       if (quickReconcile.changed) {
-        residentsRef.current = quickReconcile.updatedResidents;
-        setResidents(quickReconcile.updatedResidents);
-        syncCurrentUserFromResidents(quickReconcile.updatedResidents);
-        localStorage.setItem('grisspo_residents', JSON.stringify(quickReconcile.updatedResidents));
-        batchSyncResidentsToCloud(quickReconcile.modified).catch(() => {});
+        nextResidentsList = quickReconcile.updatedResidents;
+        quickReconcile.modified.forEach((m) => modifiedMap.set(m.id, m));
+      }
+
+      const iuranDeadlineCheck = reconcileMonthlyIuranDeadlineArrears(
+        nextResidentsList,
+        transactionsRef.current,
+        paymentReceiptsRef.current
+      );
+      if (iuranDeadlineCheck.changed) {
+        nextResidentsList = iuranDeadlineCheck.updatedResidents;
+        iuranDeadlineCheck.modified.forEach((m) => modifiedMap.set(m.id, m));
+      }
+
+      if (modifiedMap.size > 0) {
+        residentsRef.current = nextResidentsList;
+        setResidents(nextResidentsList);
+        syncCurrentUserFromResidents(nextResidentsList);
+        localStorage.setItem('grisspo_residents', JSON.stringify(nextResidentsList));
+        batchSyncResidentsToCloud(Array.from(modifiedMap.values())).catch(() => {});
       }
       return;
     }
@@ -2828,6 +2857,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           jimpitReconcile.modified.forEach((m) => modifiedResidentsMap.set(m.id, m));
         }
 
+        // 3. Reconcile monthly Iuran Bulanan, Bulanan+Sampah & Sewa Parkir deadline (14th 23:59 WIB)
+        const iuranDeadlineRes = reconcileMonthlyIuranDeadlineArrears(
+          workingResidents,
+          transactionsRef.current,
+          paymentReceiptsRef.current
+        );
+        if (iuranDeadlineRes.changed) {
+          workingResidents = iuranDeadlineRes.updatedResidents;
+          iuranDeadlineRes.modified.forEach((m) => modifiedResidentsMap.set(m.id, m));
+        }
+
         // Mark all jimpitan transactions already accounted for in ledger to prevent double-apply
         transactionsRef.current.forEach((trx) => {
           if (
@@ -2879,7 +2919,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     runCloudCoordinatedRolloverAndRecovery();
-  }, [cloudLoadVersion, residents.length, jimpitReports.length]);
+  }, [cloudLoadVersion, residents.length, jimpitReports.length, transactions.length, paymentReceipts.length]);
+
+  // Live background check so if user keeps app open across tanggal 14 pukul 23:59 WIB, arrears update automatically
+  useEffect(() => {
+    const checkDeadline = () => {
+      if (!hasLoadedWargaFromCloudRef.current || residentsRef.current.length === 0) return;
+      const res = reconcileMonthlyIuranDeadlineArrears(
+        residentsRef.current,
+        transactionsRef.current,
+        paymentReceiptsRef.current
+      );
+      if (res.changed) {
+        residentsRef.current = res.updatedResidents;
+        setResidents(res.updatedResidents);
+        syncCurrentUserFromResidents(res.updatedResidents);
+        localStorage.setItem('grisspo_residents', JSON.stringify(res.updatedResidents));
+        batchSyncResidentsToCloud(res.modified).catch(() => {});
+      }
+    };
+    const timer = setInterval(checkDeadline, 60000);
+    window.addEventListener('focus', checkDeadline);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', checkDeadline);
+    };
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('grisspo_forum_posts', JSON.stringify(forumPosts));
@@ -2950,13 +3015,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (matched.appliedIuranCredits && matched.appliedIuranCredits[trx.id] !== undefined) continue;
 
         const catL = String(trx.category || '').toLowerCase();
-        const fallbackFee = catL.includes('sampah') && catL.includes('bulanan') ? 50000 : 25000;
+        const descL = String(trx.description || '').toLowerCase();
+        const fallbackFee =
+          catL.includes('sampah') && catL.includes('bulanan')
+            ? 50000
+            : descL.includes('parkir') || descL.includes('carport')
+            ? 30000
+            : 25000;
         const fee = getResidentMonthlyFee(matched) || fallbackFee;
         if (fee <= 0) continue;
 
         const hasExplicitHouse = Boolean((trx.sourceHouse || '').trim() && (trx.sourceHouse || '').trim().toLowerCase() !== 'paguyuban gss');
-        // Reconcile if payment had no sourceHouse (previously never matched) OR covers >= 2 months (previously only deducted 1 month)
-        if (!hasExplicitHouse || amt >= 2 * fee) {
+        // Reconcile if payment had no sourceHouse (previously never matched) OR covers >= 2 months OR partial credit
+        if (!hasExplicitHouse || amt >= 2 * fee || amt < fee) {
           const res = applyIuranPaymentToResident(matched, trx.id, amt, fallbackFee);
           reconciledPaymentKeysRef.current.add(trackKey);
           if (res.changed) {
@@ -4192,9 +4263,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const resident = residents.find((r) => r.id === residentId);
     if (!resident) throw new Error('Data warga tidak ditemukan!');
 
-    const unpaidMonths = resident.iuranUnpaidMonths || 2;
-    const monthlyFee = getResidentMonthlyFee(resident);
-    const totalArrears = unpaidMonths * monthlyFee;
+    const unpaidMonths = resident.iuranUnpaidMonths || 1;
+    const breakdown = getResidentIuranBreakdown(resident);
+    const monthlyFee = breakdown.monthlyFee;
+    const partialPaid = Math.max(0, Number(resident.partialIuranCreditRp) || 0);
+    const totalArrears = Math.max(0, unpaidMonths * monthlyFee - partialPaid);
     const monthListStr =
       resident.unpaidMonthNames && resident.unpaidMonthNames.length > 0
         ? resident.unpaidMonthNames.join(', ')
@@ -4208,14 +4281,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       formattedPhone = '62' + formattedPhone;
     }
 
-    const messageText = `*PEMBERITAHUAN TUNGGAKAN IURAN PERUM GSS 1*\n` +
+    const messageText = `*PEMBERITAHUAN TUNGGAKAN KEWAJIBAN WARGA PERUM GSS 1*\n` +
       `Yth. Bpk/Ibu *${resident.name}* (Rumah *${resident.houseNumber}*)\n` +
       `Paguyuban Griya Sedayu Selaras 1\n\n` +
-      `Berdasarkan pembukuan keuangan paguyuban warga, kami menginformasikan bahwa terdapat tunggakan Iuran Bulanan selama *${unpaidMonths} Bulan Berturut-turut* (${monthListStr}) dengan rincian kewajiban:\n` +
-      `• Nominal Iuran: Rp ${monthlyFee.toLocaleString('id-ID')} / bulan\n` +
-      `• Tanggal Jatuh Tempo: Tanggal 28 setiap bulan\n` +
+      `Berdasarkan pembukuan keuangan paguyuban warga, kami menginformasikan bahwa terdapat tunggakan kewajiban (${breakdown.categoryLabel}) selama *${unpaidMonths} Bulan* (${monthListStr}) dengan rincian kewajiban:\n` +
+      `• Kategori Kewajiban: ${breakdown.categoryLabel}\n` +
+      `• Nominal Bulanan: Rp ${monthlyFee.toLocaleString('id-ID')} / bulan\n` +
+      `• Batas Pembayaran (Jatuh Tempo): ${IURAN_DEADLINE_TEXT} setiap bulan\n` +
       `• Total Tunggakan: *Rp ${totalArrears.toLocaleString('id-ID')}*\n\n` +
-      `Sesuai Tata Tertib Warga Perum GSS 2026, mohon kerjasamanya untuk segera melakukan pelunasan sebelum tanggal 28 melalui transfer kas atau konfirmasi ke:\n` +
+      `Sesuai Tata Tertib Warga Perum GSS 2026, mohon kerjasamanya untuk segera melakukan pelunasan sebelum tanggal 14 pukul 23.59 WIB melalui transfer kas atau konfirmasi ke:\n` +
       `- Bendahara 1: Bpk. Ahmad (Rumah B 02)\n` +
       `- Bendahara 2: Bpk. Robi (Rumah C 15)\n` +
       `- Superadmin: Bpk. Beni (Rumah B 24)\n\n` +
@@ -4378,7 +4452,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           description: trxData.description
         })
       ) {
-        const fallbackFee = pType === 'iuran_bulanan_sampah' ? 50000 : 25000;
+        const descLower = (trxData.description || '').toLowerCase();
+        const fallbackFee =
+          pType === 'iuran_bulanan_sampah'
+            ? 50000
+            : descLower.includes('parkir') || descLower.includes('carport')
+            ? 30000
+            : 25000;
         const { updatedResident, paidMonths } = applyIuranPaymentToResident(
           matchedRes,
           newTrx.id,
@@ -5273,7 +5353,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           notes: data.notes
         })
       ) {
-        const fallbackFee = data.paymentType === 'iuran_bulanan_sampah' ? 50000 : 25000;
+        const notesLower = `${data.paymentTypeName || ''} ${data.notes || ''}`.toLowerCase();
+        const fallbackFee =
+          data.paymentType === 'iuran_bulanan_sampah'
+            ? 50000
+            : notesLower.includes('parkir') || notesLower.includes('carport')
+            ? 30000
+            : 25000;
         const { updatedResident } = applyIuranPaymentToResident(res, createdTrx.id, numAmount, fallbackFee);
         reconciledPaymentKeysRef.current.add(`${res.id}:${createdTrx.id}`);
         await updateResident({

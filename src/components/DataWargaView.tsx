@@ -1,8 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { Resident, StatusRumah, UserRole } from '../types';
-import { permissions, getResidentMonthlyFee, getResidentJimpitanTarget, isPengurusRole } from '../utils/security';
+import { permissions, getResidentMonthlyFee, getResidentJimpitanTarget, isPengurusRole, getResidentUnpaidMonthsCount } from '../utils/security';
 import { computeMonthlyJimpitanSnapshot, getCurrentWibMonthKey } from '../utils/jimpitan';
+import { computePaguyubanIuranArrearsSummary, getResidentIuranBreakdown, IURAN_DEADLINE_TEXT } from '../utils/iuran';
 import { DetailToggle } from './DetailToggle';
 import {
   Users,
@@ -49,6 +50,7 @@ export const DataWargaView: React.FC = () => {
 
   // Active Tab: 'semua' | 'tunggakan'
   const [wargaTab, setWargaTab] = useState<'semua' | 'tunggakan'>('semua');
+  const [tunggakanFilter, setTunggakanFilter] = useState<'ALL' | 'CRITICAL'>('ALL');
 
   // Search & Filter states
   const [searchQuery, setSearchQuery] = useState('');
@@ -201,10 +203,12 @@ export const DataWargaView: React.FC = () => {
     }
   };
 
-  // Delinquent residents (>= 2 consecutive months of unpaid dues)
-  const delinquentResidents = useMemo(() => {
-    return residents.filter((r) => (r.iuranUnpaidMonths || 0) >= 2 && getResidentMonthlyFee(r) > 0);
-  }, [residents]);
+  // Summary tunggakan (Sewa Parkir, Iuran Bulanan, Iuran Bulanan + Sampah) setelah jatuh tempo tgl 14 pkl 23:59 WIB
+  const iuranArrearsSummary = useMemo(() => computePaguyubanIuranArrearsSummary(residents), [residents]);
+
+  const displayedDelinquentRows = useMemo(() => {
+    return tunggakanFilter === 'CRITICAL' ? iuranArrearsSummary.criticalRows : iuranArrearsSummary.rows;
+  }, [iuranArrearsSummary, tunggakanFilter]);
 
   const handleSendWhatsAppWarning = async (res: Resident) => {
     if (!canSendWhatsAppWarning) {
@@ -522,56 +526,100 @@ export const DataWargaView: React.FC = () => {
           }`}
         >
           <AlertTriangle size={15} className="text-red-500" />
-          <span>Tunggakan Iuran (&ge; 2 Bulan Berturut-turut)</span>
-          {delinquentResidents.length > 0 && (
+          <span>Tunggakan Iuran &amp; Sewa Parkir</span>
+          {iuranArrearsSummary.totalDelinquentHouses > 0 && (
             <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold animate-pulse">
-              {delinquentResidents.length} Rumah
+              {iuranArrearsSummary.totalDelinquentHouses} Rumah
             </span>
           )}
         </button>
       </div>
 
-      {/* VIEW 2: DAFTAR WARGA MENUNGGAK IURAN (>= 2 BULAN) */}
+      {/* VIEW 2: DAFTAR WARGA MENUNGGAK (SEWA PARKIR, IURAN BULANAN, IURAN BULANAN + SAMPAH) */}
       {wargaTab === 'tunggakan' && (
         <div className="space-y-4">
-          <div className="bg-gradient-to-r from-red-950 via-rose-950 to-slate-900 text-white rounded-2xl p-5 border border-red-800 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-600/40 text-red-300 text-[11px] font-bold border border-red-500/30">
-                <AlertTriangle size={12} />
-                <span>Monitoring Tunggakan Iuran Rutin Kas Paguyuban</span>
+          <div className="bg-gradient-to-r from-red-950 via-rose-950 to-slate-900 text-white rounded-2xl p-5 border border-red-800 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-600/40 text-red-200 text-[11px] font-bold border border-red-500/30">
+                  <AlertTriangle size={12} />
+                  <span>Monitoring Tunggakan Kewajiban Warga</span>
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px] font-bold border border-amber-400/30">
+                  <span>Batas Pembayaran: {IURAN_DEADLINE_TEXT} / Bulan</span>
+                </span>
               </div>
               <h3 className="text-lg font-black tracking-tight">
-                Daftar Warga dengan Tunggakan Iuran &ge; 2 Bulan Berturut-turut
+                Daftar Tunggakan Sewa Parkir, Iuran Bulanan &amp; Iuran Bulanan + Sampah
               </h3>
               <p className="text-xs text-slate-300 max-w-2xl">
-                Sesuai instruksi dan Tata Tertib 2026, warga yang terlambat membayar iuran bulanan (sesuai tarif iuran masing-masing warga) selama 2 bulan berturut-turut memperoleh warning saat login dan notifikasi otomatis ke nomor WhatsApp.
+                Warga yang belum tercatat melakukan pembayaran sewa parkir, iuran bulanan, atau iuran bulanan + sampah sampai <strong>tanggal 14 pukul 23.59 WIB</strong> setiap bulan otomatis masuk ke daftar tunggakan di bawah ini &amp; seluruh laporan keuangan. Tunggakan &ge; 2 bulan memicu notifikasi WhatsApp serta pembatasan fitur portal.
               </p>
+
+              <div className="grid grid-cols-3 gap-2 pt-2 max-w-xl text-[11px]">
+                <div className="bg-white/10 px-2.5 py-1.5 rounded-lg border border-white/10">
+                  <span className="text-slate-300 block text-[10px]">Sewa Parkir (30rb)</span>
+                  <strong className="text-amber-300">Rp {iuranArrearsSummary.totalSewaParkirArrears.toLocaleString('id-ID')}</strong>
+                </div>
+                <div className="bg-white/10 px-2.5 py-1.5 rounded-lg border border-white/10">
+                  <span className="text-slate-300 block text-[10px]">Iuran Bulanan (25rb)</span>
+                  <strong className="text-emerald-300">Rp {iuranArrearsSummary.totalIuranBulananArrears.toLocaleString('id-ID')}</strong>
+                </div>
+                <div className="bg-white/10 px-2.5 py-1.5 rounded-lg border border-white/10">
+                  <span className="text-slate-300 block text-[10px]">Bulanan+Sampah (50rb)</span>
+                  <strong className="text-sky-300">Rp {iuranArrearsSummary.totalIuranBulananSampahArrears.toLocaleString('id-ID')}</strong>
+                </div>
+              </div>
             </div>
 
-            <div className="bg-red-900/60 p-4 rounded-xl border border-red-700/60 text-center min-w-[150px]">
+            <div className="bg-red-900/60 p-4 rounded-xl border border-red-700/60 text-center min-w-[175px] shrink-0">
               <span className="text-[10px] uppercase font-bold text-red-300 block">Total Menunggak</span>
               <div className="text-2xl font-black text-amber-300 mt-0.5">
-                {delinquentResidents.length} <span className="text-xs text-slate-300">Rumah</span>
+                {iuranArrearsSummary.totalDelinquentHouses} <span className="text-xs text-slate-300">Rumah</span>
               </div>
-              <span className="text-[10px] text-red-200">
-                Rp {(delinquentResidents.reduce((acc, r) => acc + (r.iuranUnpaidMonths || 0) * getResidentMonthlyFee(r), 0)).toLocaleString('id-ID')}
+              <span className="text-xs font-bold text-white block">
+                Rp {iuranArrearsSummary.totalArrearsAmount.toLocaleString('id-ID')}
+              </span>
+              <span className="text-[10px] text-red-200 block mt-0.5">
+                ({iuranArrearsSummary.criticalDelinquentHouses} rumah &ge; 2 bln)
               </span>
             </div>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <h4 className="text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-2">
                 <AlertTriangle size={15} className="text-red-600" />
                 <span>
                   {canSendWhatsAppWarning
                     ? 'Rincian Warga Menunggak & Kirim Notifikasi WhatsApp'
-                    : 'Rincian Warga Menunggak Iuran (View Only)'}
+                    : 'Rincian Warga Menunggak Kewajiban (View Only)'}
                 </span>
               </h4>
-              <span className="text-xs font-semibold text-slate-500">
-                Tarif Iuran: Sesuai Tarif Warga (Rp 25.000 / Rp 50.000 / bln)
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTunggakanFilter('ALL')}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-bold transition ${
+                    tunggakanFilter === 'ALL'
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  Semua Menunggak ({iuranArrearsSummary.totalDelinquentHouses})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTunggakanFilter('CRITICAL')}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-bold transition ${
+                    tunggakanFilter === 'CRITICAL'
+                      ? 'bg-red-800 text-white shadow-xs'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  &ge; 2 Bulan ({iuranArrearsSummary.criticalDelinquentHouses})
+                </button>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -581,8 +629,7 @@ export const DataWargaView: React.FC = () => {
                     <th className="py-3 px-3 w-10 text-center">No</th>
                     <th className="py-3 px-3">Rumah</th>
                     <th className="py-3 px-3">Nama Warga</th>
-                    <th className="py-3 px-3">Status Hunian</th>
-                    <th className="py-3 px-3 text-center">Berkas Kependudukan</th>
+                    <th className="py-3 px-3">Kategori Kewajiban</th>
                     <th className="py-3 px-3">No. WhatsApp</th>
                     <th className="py-3 px-3 text-center">Lama Tunggakan</th>
                     <th className="py-3 px-3">Bulan Menunggak</th>
@@ -591,41 +638,38 @@ export const DataWargaView: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {delinquentResidents.length === 0 ? (
+                  {displayedDelinquentRows.length === 0 ? (
                     <tr>
-                      <td colSpan={canSendWhatsAppWarning ? 10 : 9} className="py-8 text-center text-slate-500 font-medium">
-                        Tidak ada warga dengan tunggakan iuran &ge; 2 bulan. Semua warga tertib!
+                      <td colSpan={canSendWhatsAppWarning ? 9 : 8} className="py-8 text-center text-slate-500 font-medium">
+                        Tidak ada warga dengan tunggakan kewajiban pada filter ini. Semua warga tertib!
                       </td>
                     </tr>
                   ) : (
-                    delinquentResidents.map((r, idx) => {
-                      const unpaidCount = r.iuranUnpaidMonths || 2;
-                      const arrears = unpaidCount * getResidentMonthlyFee(r);
-                      const monthList = r.unpaidMonthNames && r.unpaidMonthNames.length > 0
-                        ? r.unpaidMonthNames.join(', ')
-                        : `${unpaidCount} bulan`;
+                    displayedDelinquentRows.map((row, idx) => {
+                      const r = row.resident;
+                      const unpaidCount = row.unpaidMonths;
+                      const arrears = row.totalArrears;
+                      const monthList = row.unpaidMonthNames.join(', ');
 
                       return (
                         <tr key={r.id} className="hover:bg-red-50/40 transition">
                           <td className="py-3 px-3 text-center font-bold text-slate-400">{idx + 1}</td>
                           <td className="py-3 px-3 font-mono font-bold text-emerald-800">{r.houseNumber}</td>
-                          <td className="py-3 px-3 font-bold text-slate-900">{r.name}</td>
-                          <td className="py-3 px-3 text-slate-600 text-[11px]">{r.statusRumah}</td>
-                          <td className="py-3 px-3 text-center">
-                            <span
-                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                                r.berkasKependudukan
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  : 'bg-amber-50 text-amber-700 border-amber-200'
-                              }`}
-                            >
-                              {r.berkasKependudukan ? 'Lengkap' : 'Belum Serah'}
-                            </span>
+                          <td className="py-3 px-3">
+                            <div className="font-bold text-slate-900">{r.name}</div>
+                            <div className="text-[10px] text-slate-500">{r.statusRumah}</div>
+                          </td>
+                          <td className="py-3 px-3 text-slate-700 font-semibold text-[11px]">
+                            {row.breakdown.categoryLabel}
                           </td>
                           <td className="py-3 px-3 font-mono text-slate-700">{r.phone || '-'}</td>
                           <td className="py-3 px-3 text-center">
-                            <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-black text-[10px]">
-                              {unpaidCount} BULAN BERTURUT-TURUT
+                            <span
+                              className={`px-2 py-0.5 rounded-full font-black text-[10px] ${
+                                unpaidCount >= 2 ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {unpaidCount} BULAN
                             </span>
                           </td>
                           <td className="py-3 px-3 text-slate-700 font-medium">{monthList}</td>
@@ -788,10 +832,12 @@ export const DataWargaView: React.FC = () => {
                     {(() => {
                       const payInfo = getResidentPaymentType(r);
                       const fee = getResidentMonthlyFee(r);
-                      const unpaid = r.iuranUnpaidMonths || 0;
-                      const arrearsNominal = unpaid * fee;
+                      const unpaid = getResidentUnpaidMonthsCount(r);
+                      const partialPaid = Math.max(0, Number(r.partialIuranCreditRp) || 0);
+                      const arrearsNominal = Math.max(0, unpaid * fee - partialPaid);
                       const isJimpitBulanan = r.statusRumah === 'DI HUNI PEMILIK (JIMPIT BULANAN)';
                       const jDeficit = r.previousMonthsJimpitanDeficit || 0;
+                      const breakdown = getResidentIuranBreakdown(r);
                       return (
                         <div className="space-y-1">
                           <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border ${payInfo.badge}`}>
@@ -799,9 +845,13 @@ export const DataWargaView: React.FC = () => {
                           </span>
                           {fee > 0 && (
                             <div>
-                              {unpaid > 0 ? (
-                                <span className="inline-block px-2 py-0.5 rounded-md bg-red-50 text-red-700 border border-red-200 text-[10px] font-bold">
+                              {arrearsNominal > 0 ? (
+                                <span
+                                  className="inline-block px-2 py-0.5 rounded-md bg-red-50 text-red-700 border border-red-200 text-[10px] font-bold"
+                                  title={`${breakdown.categoryLabel} — Batas bayar tanggal 14 pkl 23:59 WIB`}
+                                >
                                   Tunggakan: {unpaid} bln (Rp {arrearsNominal.toLocaleString('id-ID')})
+                                  {r.unpaidMonthNames && r.unpaidMonthNames.length > 0 ? ` • ${r.unpaidMonthNames.join(', ')}` : ''}
                                 </span>
                               ) : (
                                 <span className="inline-block px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">

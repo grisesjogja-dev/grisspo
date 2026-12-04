@@ -4,10 +4,16 @@ import { DayOfWeek, PaymentReceipt, PaymentReceiptType, PaymentMethodType, Resid
 import {
   getResidentMonthlyFee,
   getResidentJimpitanTarget,
+  getResidentUnpaidMonthsCount,
   getBendahara1Contact,
   buildBendahara1WhatsAppUrl,
   openWhatsAppLink
 } from '../utils/security';
+import {
+  getIuranDeadlineStatus,
+  computePaguyubanIuranArrearsSummary,
+  IURAN_DEADLINE_TEXT
+} from '../utils/iuran';
 import { DetailToggle } from './DetailToggle';
 import {
   Coins,
@@ -187,10 +193,11 @@ export const DashboardView: React.FC = () => {
   const userPrevMonthJimpitanDeficit = currentResidentRecord?.previousMonthsJimpitanDeficit || 0;
   const userTotalJimpitanDeficit = userPrevMonthJimpitanDeficit;
 
-  // Total kekurangan iuran bulanan + sampah: Berdasarkan jenis iuran warga masing-masing
-  const userUnpaidMonthsCount = currentResidentRecord?.iuranUnpaidMonths ?? (currentResidentRecord?.monthlyIuranPaid ? 0 : 1);
-  const userMonthlyFee = currentResidentRecord ? getResidentMonthlyFee(currentResidentRecord) : 50000;
-  const userTotalIuranSampahDeficit = userUnpaidMonthsCount * userMonthlyFee;
+  // Total kekurangan iuran bulanan, sampah & sewa parkir: Berdasarkan kategori iuran warga masing-masing
+  const userUnpaidMonthsCount = getResidentUnpaidMonthsCount(currentResidentRecord);
+  const userMonthlyFee = currentResidentRecord ? getResidentMonthlyFee(currentResidentRecord) : 0;
+  const userPartialCredit = Math.max(0, Number(currentResidentRecord?.partialIuranCreditRp) || 0);
+  const userTotalIuranSampahDeficit = Math.max(0, userUnpaidMonthsCount * userMonthlyFee - userPartialCredit);
   const userUnpaidMonthNames = currentResidentRecord?.unpaidMonthNames || [];
 
   // Paguyuban overall totals (for Bendahara & Superadmin view) — excludes current month ongoing jimpitan shortfall
@@ -198,12 +205,8 @@ export const DashboardView: React.FC = () => {
     return residents.reduce((acc, r) => acc + (r.previousMonthsJimpitanDeficit || 0), 0);
   }, [residents]);
 
-  const totalPaguyubanIuranSampahDeficit = useMemo(() => {
-    return residents.reduce((acc, r) => {
-      const count = r.iuranUnpaidMonths ?? (r.monthlyIuranPaid ? 0 : 1);
-      return acc + (count * getResidentMonthlyFee(r));
-    }, 0);
-  }, [residents]);
+  const paguyubanIuranSummary = useMemo(() => computePaguyubanIuranArrearsSummary(residents), [residents]);
+  const totalPaguyubanIuranSampahDeficit = paguyubanIuranSummary.totalArrearsAmount;
 
   // Current & Previous Month calculation
   const now = new Date();
@@ -211,12 +214,13 @@ export const DashboardView: React.FC = () => {
   const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const prevMonthName = prevMonthDate.toLocaleString('id-ID', { month: 'long', year: 'numeric' });
 
-  // Due Date (28th of each month for Iuran Bulanan, Sewa Lahan Parkir, and Iuran Sampah)
-  const todayDayNum = now.getDate();
-  const dueDateNum = 28;
-  const daysUntilDue = dueDateNum - todayDayNum;
-  const isPastDue = todayDayNum > dueDateNum;
-  const isDueToday = todayDayNum === dueDateNum;
+  // Due Date (14th at 23:59 WIB of each month for Iuran Bulanan, Sewa Lahan Parkir, and Iuran Bulanan + Sampah)
+  const deadlineStatus = getIuranDeadlineStatus(now);
+  const todayDayNum = deadlineStatus.day;
+  const dueDateNum = deadlineStatus.dueDateNum;
+  const daysUntilDue = deadlineStatus.daysUntilDue;
+  const isPastDue = deadlineStatus.isPastDue;
+  const isDueToday = deadlineStatus.isDueToday;
 
   // Push notification reminder simulated state
   const [pushReminderEnabled, setPushReminderEnabled] = useState<boolean>(() => {
@@ -228,7 +232,7 @@ export const DashboardView: React.FC = () => {
     setPushReminderEnabled(next);
     localStorage.setItem('grisspo_due_push_enabled', String(next));
     if (next) {
-      alert('Notifikasi Pengingat Jatuh Tempo Diaktifkan! Sistem akan mengingatkan pembayaran iuran bulanan, sewa lahan parkir, dan iuran sampah sebelum tanggal 28 setiap bulan.');
+      alert('Notifikasi Pengingat Jatuh Tempo Diaktifkan! Sistem akan mengingatkan pembayaran iuran bulanan, sewa lahan parkir, dan iuran bulanan + sampah sebelum tanggal 14 pukul 23.59 WIB setiap bulan.');
     }
   };
 
@@ -358,7 +362,7 @@ _Pengurus Paguyuban Griya Sedayu Selaras 1_`;
     } else if (type === 'iuran_bulanan_sampah') {
       setFormAmount(50000);
     } else if (type === 'sewa_fasum') {
-      setFormAmount(50000);
+      setFormAmount(30000);
     } else if (type === 'sumbangan_sukarela') {
       setFormAmount(100000);
     } else {
@@ -382,7 +386,10 @@ _Pengurus Paguyuban Griya Sedayu Selaras 1_`;
       iuran_bulanan: 'Iuran Bulanan Rutin (Rp 25.000)',
       iuran_sampah: 'Iuran Sampah (Rp 25.000)',
       iuran_bulanan_sampah: 'Iuran Bulanan + Sampah (Rp 50.000)',
-      sewa_fasum: 'Sewa Fasum Paguyuban GSS',
+      sewa_fasum:
+        Number(formAmount) === 30000 || selectedResident.selectedIurans?.includes('30k')
+          ? 'Sewa Lahan Parkir / Carport (Rp 30.000/bln)'
+          : 'Sewa Fasum Paguyuban GSS',
       sumbangan_sukarela: 'Sumbangan Sukarela Warga',
       pemasukan_lain: 'Pemasukan Kas Lain-lain'
     };
@@ -1020,25 +1027,25 @@ Email Resmi Pengurus: grises.jogja@gmail.com`;
                         type: 'iuran_bulanan' as PaymentReceiptType,
                         label: 'Iuran Bulanan Rutin',
                         nominal: 'Rp 25.000 / bln',
-                        desc: 'Kas operasional paguyuban (Jatuh tempo tgl 28)'
+                        desc: 'Kas operasional paguyuban (Batas tgl 14 pkl 23.59 WIB)'
                       },
                       {
                         type: 'iuran_sampah' as PaymentReceiptType,
                         label: 'Iuran Sampah Saja',
                         nominal: 'Rp 25.000 / bln',
-                        desc: 'Retribusi sampah lingkungan (Jatuh tempo tgl 28)'
+                        desc: 'Retribusi sampah lingkungan (Batas tgl 14 pkl 23.59 WIB)'
                       },
                       {
                         type: 'iuran_bulanan_sampah' as PaymentReceiptType,
                         label: 'Iuran Bulanan + Sampah',
                         nominal: 'Rp 50.000 / bln',
-                        desc: 'Iuran kas + retribusi sampah (Jatuh tempo tgl 28)'
+                        desc: 'Iuran kas + retribusi sampah (Batas tgl 14 pkl 23.59 WIB)'
                       },
                       {
                         type: 'sewa_fasum' as PaymentReceiptType,
-                        label: 'Sewa Fasum / Lahan Parkir',
-                        nominal: 'Sesuai tarif sewa',
-                        desc: 'Carport fasum timur Blok C, Balai, Sound (Jatuh tempo tgl 28)'
+                        label: 'Sewa Lahan Parkir / Fasum',
+                        nominal: 'Rp 30.000 / bln',
+                        desc: 'Carport fasum timur Blok C, Balai, Sound (Batas tgl 14 pkl 23.59 WIB)'
                       },
                       {
                         type: 'sumbangan_sukarela' as PaymentReceiptType,
@@ -1646,8 +1653,9 @@ Email Resmi Pengurus: grises.jogja@gmail.com`;
 
                   <div className="p-3 bg-slate-800/90 rounded-2xl border border-slate-700/80 flex items-center justify-between">
                     <div>
-                      <span className="text-slate-400 text-[11px] block">Tunggakan Iuran &amp; Sampah:</span>
+                      <span className="text-slate-400 text-[11px] block">Tunggakan Iuran &amp; Sewa Parkir:</span>
                       <span className="font-black text-rose-400 text-sm">Rp {userTotalIuranSampahDeficit.toLocaleString('id-ID')}</span>
+                      <span className="text-[10px] text-slate-400 block">Batas bayar: {IURAN_DEADLINE_TEXT}</span>
                     </div>
                     <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold ${
                       userTotalIuranSampahDeficit === 0 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'
@@ -1743,15 +1751,20 @@ Email Resmi Pengurus: grises.jogja@gmail.com`;
           {isBendaharaOrAdmin && (
             <div className="mt-4 p-4 bg-slate-900 text-white rounded-2xl border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2.5 text-slate-300">
-                <Shield size={16} className="text-amber-400" />
-                <span className="font-bold">Rekap Kekurangan Seluruh Paguyuban (Semua Rumah):</span>
+                <Shield size={16} className="text-amber-400 shrink-0" />
+                <div>
+                  <span className="font-bold block">Rekap Kekurangan Seluruh Paguyuban (Semua Rumah):</span>
+                  <span className="text-[10px] text-slate-400">
+                    Sewa Parkir, Iuran Bulanan &amp; Sampah jatuh tempo {IURAN_DEADLINE_TEXT} setiap bulan
+                  </span>
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-4 text-xs font-bold">
                 <span className="text-amber-400 bg-amber-500/10 px-3 py-1 rounded-lg border border-amber-500/20">
                   Tunggakan Jimpitan: <span className="text-white">Rp {totalPaguyubanJimpitanDeficit.toLocaleString('id-ID')}</span>
                 </span>
                 <span className="text-rose-400 bg-rose-500/10 px-3 py-1 rounded-lg border border-rose-500/20">
-                  Tunggakan Iuran + Sampah: <span className="text-white">Rp {totalPaguyubanIuranSampahDeficit.toLocaleString('id-ID')}</span>
+                  Tunggakan Iuran &amp; Parkir: <span className="text-white">Rp {totalPaguyubanIuranSampahDeficit.toLocaleString('id-ID')}</span>
                 </span>
               </div>
             </div>

@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import { Transaction, JimpitDailyReport, Resident } from '../types';
 import { getResidentJimpitanTarget } from './security';
 import { MonthlyJimpitanSnapshot } from './jimpitan';
+import { PaguyubanIuranArrearsSummary } from './iuran';
 
 /**
  * Export Financial Transactions to clean PDF
@@ -12,7 +13,8 @@ export function exportFinanceToPDF(
   periodTitle: string,
   totalIncome: number,
   totalExpense: number,
-  currentBalance: number
+  currentBalance: number,
+  arrearsSummary?: PaguyubanIuranArrearsSummary
 ) {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth(); // 297mm
@@ -144,6 +146,110 @@ export function exportFinanceToPDF(
     y += rowHeight;
   });
 
+  // Section Tunggakan Warga (Sewa Parkir, Iuran Bulanan, Iuran Bulanan + Sampah)
+  if (arrearsSummary) {
+    if (y > 145) {
+      doc.addPage();
+      y = 20;
+    } else {
+      y += 10;
+    }
+
+    doc.setTextColor(153, 27, 27);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.text(
+      `REKAP TUNGGAKAN KEWAJIBAN WARGA (BATAS BAYAR: ${arrearsSummary.deadlineStatus.deadlineText.toUpperCase()})`,
+      14,
+      y
+    );
+    y += 5;
+
+    doc.setFillColor(254, 242, 242);
+    doc.rect(14, y, pageWidth - 28, 12, 'F');
+    doc.setDrawColor(239, 68, 68);
+    doc.rect(14, y, pageWidth - 28, 12, 'D');
+    doc.setFontSize(8);
+    doc.setTextColor(127, 29, 29);
+    doc.text(
+      `Total Tunggakan (${arrearsSummary.totalDelinquentHouses} Rumah): Rp ${arrearsSummary.totalArrearsAmount.toLocaleString('id-ID')}`,
+      18,
+      y + 5
+    );
+    doc.setFont('helvetica', 'normal');
+    doc.text(
+      `Sewa Parkir 30rb: Rp ${arrearsSummary.totalSewaParkirArrears.toLocaleString('id-ID')}  |  Iuran Bulanan 25rb: Rp ${arrearsSummary.totalIuranBulananArrears.toLocaleString('id-ID')}  |  Bulanan + Sampah 50rb: Rp ${arrearsSummary.totalIuranBulananSampahArrears.toLocaleString('id-ID')}`,
+      18,
+      y + 10
+    );
+    y += 16;
+
+    doc.setFillColor(241, 245, 249);
+    doc.rect(14, y, pageWidth - 28, 7, 'F');
+    doc.setFontSize(8);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(51, 65, 85);
+    doc.text('No', 16, y + 4.8);
+    doc.text('Rumah', 27, y + 4.8);
+    doc.text('Nama Warga', 48, y + 4.8);
+    doc.text('Kategori Kewajiban', 105, y + 4.8);
+    doc.text('Lama', 180, y + 4.8);
+    doc.text('Periode Menunggak', 198, y + 4.8);
+    doc.text('Total Tunggakan', pageWidth - 16, y + 4.8, { align: 'right' });
+    y += 9;
+
+    if (arrearsSummary.rows.length === 0) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(22, 101, 52);
+      doc.text('Seluruh warga sudah melunasi Sewa Parkir, Iuran Bulanan, dan Iuran Bulanan + Sampah (0 Tunggakan).', 16, y);
+      y += 8;
+    } else {
+      doc.setFont('helvetica', 'normal');
+      arrearsSummary.rows.forEach((row, idx) => {
+        if (y > 185) {
+          doc.addPage();
+          y = 20;
+          doc.setFillColor(241, 245, 249);
+          doc.rect(14, y, pageWidth - 28, 7, 'F');
+          doc.setFontSize(8);
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(51, 65, 85);
+          doc.text('No', 16, y + 4.8);
+          doc.text('Rumah', 27, y + 4.8);
+          doc.text('Nama Warga', 48, y + 4.8);
+          doc.text('Kategori Kewajiban', 105, y + 4.8);
+          doc.text('Lama', 180, y + 4.8);
+          doc.text('Periode Menunggak', 198, y + 4.8);
+          doc.text('Total Tunggakan', pageWidth - 16, y + 4.8, { align: 'right' });
+          y += 9;
+          doc.setFont('helvetica', 'normal');
+        }
+        doc.setFontSize(7.8);
+        doc.setTextColor(71, 85, 105);
+        doc.text(String(idx + 1), 16, y);
+        doc.setFont('helvetica', 'bold');
+        doc.text(row.resident.houseNumber, 27, y);
+        doc.setFont('helvetica', 'normal');
+        const nm = row.resident.name.length > 26 ? row.resident.name.slice(0, 26) + '...' : row.resident.name;
+        doc.text(nm, 48, y);
+        const cat = row.breakdown.categoryLabel.length > 38 ? row.breakdown.categoryLabel.slice(0, 38) + '...' : row.breakdown.categoryLabel;
+        doc.text(cat, 105, y);
+        doc.text(`${row.unpaidMonths} bln`, 180, y);
+        const mList = row.unpaidMonthNames.join(', ');
+        const mTrunc = mList.length > 34 ? mList.slice(0, 34) + '...' : mList;
+        doc.text(mTrunc, 198, y);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(185, 28, 28);
+        doc.text(`Rp ${row.totalArrears.toLocaleString('id-ID')}`, pageWidth - 16, y, { align: 'right' });
+        doc.setFont('helvetica', 'normal');
+        doc.setDrawColor(241, 245, 249);
+        doc.line(14, y + 2, pageWidth - 14, y + 2);
+        y += 5.5;
+      });
+    }
+  }
+
   // Footer Signatures
   if (y > 170) {
     doc.addPage();
@@ -174,7 +280,11 @@ export function exportFinanceToPDF(
 /**
  * Export Financial Transactions to Excel (.xlsx) with proper responsive column formatting
  */
-export function exportFinanceToExcel(transactions: Transaction[], currentBalance: number) {
+export function exportFinanceToExcel(
+  transactions: Transaction[],
+  currentBalance: number,
+  arrearsSummary?: PaguyubanIuranArrearsSummary
+) {
   const data: any[] = transactions.map((t, idx) => ({
     No: idx + 1,
     Tanggal: t.date,
@@ -215,6 +325,52 @@ export function exportFinanceToExcel(transactions: Transaction[], currentBalance
 
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Laporan Keuangan GSS');
+
+  if (arrearsSummary) {
+    const arrearsRows: any[] = arrearsSummary.rows.map((row, idx) => ({
+      No: idx + 1,
+      Rumah: row.resident.houseNumber,
+      'Nama Warga': row.resident.name,
+      'Kategori Kewajiban': row.breakdown.categoryLabel,
+      'Sewa Parkir (Rp)': row.sewaParkirArrears,
+      'Iuran Bulanan (Rp)': row.iuranBulananArrears,
+      'Bulanan + Sampah (Rp)': row.iuranBulananSampahArrears,
+      'Lama (Bln)': row.unpaidMonths,
+      'Periode Menunggak': row.unpaidMonthNames.join(', '),
+      'Total Tunggakan (Rp)': row.totalArrears,
+      'Ketentuan Jatuh Tempo': arrearsSummary.deadlineStatus.deadlineText
+    }));
+
+    arrearsRows.push({
+      No: 0,
+      Rumah: 'TOTAL',
+      'Nama Warga': `${arrearsSummary.totalDelinquentHouses} Rumah Menunggak`,
+      'Kategori Kewajiban': 'Rekapitulasi Tunggakan Warga',
+      'Sewa Parkir (Rp)': arrearsSummary.totalSewaParkirArrears,
+      'Iuran Bulanan (Rp)': arrearsSummary.totalIuranBulananArrears,
+      'Bulanan + Sampah (Rp)': arrearsSummary.totalIuranBulananSampahArrears,
+      'Lama (Bln)': arrearsSummary.rows.reduce((a, b) => a + b.unpaidMonths, 0),
+      'Periode Menunggak': `Batas Bayar: ${arrearsSummary.deadlineStatus.deadlineText}`,
+      'Total Tunggakan (Rp)': arrearsSummary.totalArrearsAmount,
+      'Ketentuan Jatuh Tempo': 'Otomatis tercatat jika belum bayar s.d. tgl 14 pkl 23:59 WIB'
+    });
+
+    const arrearsSheet = XLSX.utils.json_to_sheet(arrearsRows);
+    arrearsSheet['!cols'] = [
+      { wch: 6 },
+      { wch: 10 },
+      { wch: 24 },
+      { wch: 36 },
+      { wch: 18 },
+      { wch: 18 },
+      { wch: 20 },
+      { wch: 12 },
+      { wch: 28 },
+      { wch: 20 },
+      { wch: 32 }
+    ];
+    XLSX.utils.book_append_sheet(workbook, arrearsSheet, 'Tunggakan Warga');
+  }
 
   XLSX.writeFile(workbook, `Laporan_Keuangan_GSS_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
@@ -634,6 +790,7 @@ export interface MonthlyKasSummaryData {
   expenseCategories: { category: string; amount: number; count: number }[];
   transactions: Transaction[];
   printedBy?: string;
+  iuranArrearsSummary?: PaguyubanIuranArrearsSummary;
 }
 
 /**
@@ -923,6 +1080,101 @@ export function exportMonthlyKasSummaryPDF(data: MonthlyKasSummaryData) {
     doc.line(14, y + rowHeight - 2, pageWidth - 14, y + rowHeight - 2);
     y += rowHeight;
   });
+
+  // Section 5: Tunggakan Kewajiban Warga (Sewa Parkir, Iuran Bulanan, Iuran Bulanan + Sampah)
+  if (data.iuranArrearsSummary) {
+    const arr = data.iuranArrearsSummary;
+    if (y > 140) {
+      doc.addPage();
+      y = 20;
+    } else {
+      y += 10;
+    }
+
+    doc.setTextColor(153, 27, 27);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text(
+      `5. REKAP TUNGGAKAN WARGA: SEWA PARKIR, IURAN BULANAN & SAMPAH (BATAS BAYAR: ${arr.deadlineStatus.deadlineText.toUpperCase()})`,
+      14,
+      y
+    );
+    y += 4.5;
+
+    doc.setFillColor(254, 242, 242);
+    doc.rect(14, y, pageWidth - 28, 12, 'F');
+    doc.setDrawColor(239, 68, 68);
+    doc.rect(14, y, pageWidth - 28, 12, 'D');
+    doc.setFontSize(8);
+    doc.setTextColor(127, 29, 29);
+    doc.text(
+      `Total Tunggakan (${arr.totalDelinquentHouses} Rumah): Rp ${arr.totalArrearsAmount.toLocaleString('id-ID')}`,
+      18,
+      y + 5
+    );
+    doc.setFont('helvetica', 'normal');
+    doc.text(
+      `Sewa Parkir (30rb): Rp ${arr.totalSewaParkirArrears.toLocaleString('id-ID')}  |  Iuran Bulanan (25rb): Rp ${arr.totalIuranBulananArrears.toLocaleString('id-ID')}  |  Bulanan + Sampah (50rb): Rp ${arr.totalIuranBulananSampahArrears.toLocaleString('id-ID')}`,
+      18,
+      y + 10
+    );
+    y += 15;
+
+    if (arr.rows.length > 0) {
+      doc.setFillColor(241, 245, 249);
+      doc.rect(14, y, pageWidth - 28, 6.5, 'F');
+      doc.setFontSize(7.8);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(51, 65, 85);
+      doc.text('No', 16, y + 4.5);
+      doc.text('Rumah', 26, y + 4.5);
+      doc.text('Nama Warga', 46, y + 4.5);
+      doc.text('Kategori Kewajiban', 102, y + 4.5);
+      doc.text('Lama', 178, y + 4.5);
+      doc.text('Bulan Menunggak', 196, y + 4.5);
+      doc.text('Total Tunggakan', pageWidth - 16, y + 4.5, { align: 'right' });
+      y += 8.5;
+
+      doc.setFont('helvetica', 'normal');
+      arr.rows.forEach((row, idx) => {
+        if (y > 185) {
+          doc.addPage();
+          y = 20;
+          doc.setFillColor(241, 245, 249);
+          doc.rect(14, y, pageWidth - 28, 6.5, 'F');
+          doc.setFontSize(7.8);
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(51, 65, 85);
+          doc.text('No', 16, y + 4.5);
+          doc.text('Rumah', 26, y + 4.5);
+          doc.text('Nama Warga', 46, y + 4.5);
+          doc.text('Kategori Kewajiban', 102, y + 4.5);
+          doc.text('Lama', 178, y + 4.5);
+          doc.text('Bulan Menunggak', 196, y + 4.5);
+          doc.text('Total Tunggakan', pageWidth - 16, y + 4.5, { align: 'right' });
+          y += 8.5;
+          doc.setFont('helvetica', 'normal');
+        }
+        doc.setFontSize(7.5);
+        doc.setTextColor(71, 85, 105);
+        doc.text(String(idx + 1), 16, y);
+        doc.setFont('helvetica', 'bold');
+        doc.text(row.resident.houseNumber, 26, y);
+        doc.setFont('helvetica', 'normal');
+        doc.text(row.resident.name.slice(0, 26), 46, y);
+        doc.text(row.breakdown.categoryLabel.slice(0, 38), 102, y);
+        doc.text(`${row.unpaidMonths} bln`, 178, y);
+        doc.text(row.unpaidMonthNames.join(', ').slice(0, 35), 196, y);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(185, 28, 28);
+        doc.text(`Rp ${row.totalArrears.toLocaleString('id-ID')}`, pageWidth - 16, y, { align: 'right' });
+        doc.setFont('helvetica', 'normal');
+        doc.setDrawColor(241, 245, 249);
+        doc.line(14, y + 2, pageWidth - 14, y + 2);
+        y += 5.2;
+      });
+    }
+  }
 
   // Footer Signatures
   if (y > 170) {

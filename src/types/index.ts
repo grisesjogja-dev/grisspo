@@ -37,6 +37,9 @@ export interface Resident {
   monthlyFee?: number; // e.g. 50000, 25000, 0
   selectedIurans?: string[]; // e.g. ["25k", "50k", "30k"] for multiple iurans (Bulanan 25k, Bulanan & Sampah 50k, Sewa Parkir 30k)
   appliedIuranCredits?: Record<string, number>; // maps transactionId -> months deducted for safe reconciliation/edit/delete
+  appliedIuranPartialRp?: Record<string, number>; // maps transactionId -> partial Rp credit applied (< monthlyFee)
+  partialIuranCreditRp?: number; // accumulated partial Rp credit towards next full month settlement
+  autoAssessedIuranMonths?: Record<string, boolean>; // marks YYYY-MM evaluated after 14th 23:59 WIB deadline
   appliedJimpitanCredits?: Record<string, { paidAdded: number; prevDeducted: number }>; // maps transactionId -> jimpitan payment applied
 }
 
