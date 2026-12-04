@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { Resident, StatusRumah, UserRole } from '../types';
 import { permissions, getResidentMonthlyFee, getResidentJimpitanTarget, isPengurusRole } from '../utils/security';
+import { computeMonthlyJimpitanSnapshot, getCurrentWibMonthKey } from '../utils/jimpitan';
 import { DetailToggle } from './DetailToggle';
 import {
   Users,
@@ -34,6 +35,8 @@ import {
 export const DataWargaView: React.FC = () => {
   const {
     residents,
+    jimpitReports,
+    transactions,
     updateResident,
     toggleBerkasKependudukan,
     deleteResident,
@@ -71,11 +74,24 @@ export const DataWargaView: React.FC = () => {
   const [formUnpaidMonths, setFormUnpaidMonths] = useState<number>(0);
   const [formUnpaidMonthNames, setFormUnpaidMonthNames] = useState<string>('');
   const [formPreNovJimpitanDeficit, setFormPreNovJimpitanDeficit] = useState<number>(0);
+  const [initialEditPreNov, setInitialEditPreNov] = useState<number>(0);
   const [formPrevJimpitanDeficit, setFormPrevJimpitanDeficit] = useState<number>(0);
   const [formJimpitanPaid, setFormJimpitanPaid] = useState<number>(0);
   const [formPoints, setFormPoints] = useState<number>(50);
   const [formPassword, setFormPassword] = useState<string>('');
   const [formSelectedIurans, setFormSelectedIurans] = useState<string[]>(['50k']);
+
+  const novemberSnapshot = useMemo(
+    () =>
+      computeMonthlyJimpitanSnapshot(
+        residents,
+        jimpitReports,
+        transactions,
+        '2026-11',
+        getCurrentWibMonthKey()
+      ),
+    [residents, jimpitReports, transactions]
+  );
 
   const toggleIuranSelection = (key: string) => {
     if (formSelectedIurans.includes(key)) {
@@ -244,7 +260,13 @@ export const DataWargaView: React.FC = () => {
     setFormFamily(r.familyMembers || 3);
     setFormUnpaidMonths(r.iuranUnpaidMonths || 0);
     setFormUnpaidMonthNames((r.unpaidMonthNames || []).join(', '));
-    setFormPreNovJimpitanDeficit(r.preNovJimpitanDeficit ?? 0);
+    const novRow = novemberSnapshot.rowsById[r.id];
+    const baselinePreNov =
+      r.preNovJimpitanDeficit !== undefined && r.preNovJimpitanDeficit !== null
+        ? Math.max(0, Number(r.preNovJimpitanDeficit) || 0)
+        : (novRow ? novRow.prevDeficit : (r.previousMonthsJimpitanDeficit || 0));
+    setFormPreNovJimpitanDeficit(baselinePreNov);
+    setInitialEditPreNov(baselinePreNov);
     setFormPrevJimpitanDeficit(r.previousMonthsJimpitanDeficit || 0);
     setFormJimpitanPaid(r.jimpitanPaidMonth || 0);
     setFormPoints(r.points || 50);
@@ -257,6 +279,10 @@ export const DataWargaView: React.FC = () => {
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingResident) return;
+    const nextPreNovNum = Math.max(0, Number(formPreNovJimpitanDeficit) || 0);
+    const shouldSetPreNov =
+      (editingResident.preNovJimpitanDeficit !== undefined && editingResident.preNovJimpitanDeficit !== null) ||
+      nextPreNovNum !== initialEditPreNov;
     confirmAction({
       title: 'Konfirmasi Perubahan Data Warga',
       message: `Simpan pembaruan data warga ${formName.toUpperCase()} (${formHouse.toUpperCase()}) dengan status ${formStatus}?`,
@@ -276,7 +302,7 @@ export const DataWargaView: React.FC = () => {
           familyMembers: Number(formFamily),
           iuranUnpaidMonths: Number(formUnpaidMonths),
           unpaidMonthNames: formUnpaidMonthNames.split(',').map((s) => s.trim()).filter(Boolean),
-          preNovJimpitanDeficit: Number(formPreNovJimpitanDeficit),
+          preNovJimpitanDeficit: shouldSetPreNov ? nextPreNovNum : editingResident.preNovJimpitanDeficit,
           previousMonthsJimpitanDeficit: Number(formPrevJimpitanDeficit),
           jimpitanPaidMonth: Number(formJimpitanPaid),
           points: Number(formPoints),
@@ -1158,7 +1184,12 @@ export const DataWargaView: React.FC = () => {
                         min="0"
                         step="500"
                         value={formPreNovJimpitanDeficit}
-                        onChange={(e) => setFormPreNovJimpitanDeficit(Number(e.target.value))}
+                        onChange={(e) => {
+                          const nextVal = Math.max(0, Number(e.target.value) || 0);
+                          const delta = nextVal - formPreNovJimpitanDeficit;
+                          setFormPreNovJimpitanDeficit(nextVal);
+                          setFormPrevJimpitanDeficit((prev) => Math.max(0, prev + delta));
+                        }}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-rose-700 focus:ring-2 focus:ring-rose-500"
                       />
                       <span className="text-[10px] text-slate-400">Otomatis akumulasi ke Nov &amp; Des</span>

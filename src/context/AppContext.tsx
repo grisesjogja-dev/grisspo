@@ -76,7 +76,8 @@ import {
   deleteDoc as rawDeleteDoc,
   getDocs,
   getDoc,
-  disableNetwork
+  disableNetwork,
+  writeBatch
 } from 'firebase/firestore';
 import { ConfirmModal } from '../components/ConfirmModal';
 import {
@@ -828,8 +829,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const safeCloudWrite = async (collectionName: string, docId: string, payload: any): Promise<boolean> => {
+    markDocUnsynced(collectionName, docId);
     if (isQuotaExhaustedToday()) {
-      markDocUnsynced(collectionName, docId);
       return false;
     }
     try {
@@ -837,8 +838,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       clearDocUnsynced(collectionName, docId);
       return true;
     } catch (err) {
-      markDocUnsynced(collectionName, docId);
       handleFirestoreWriteFailure(err, `safeCloudWrite ${collectionName}/${docId}`, true);
+      return false;
+    }
+  };
+
+  const batchSyncResidentsToCloud = async (docsList: Resident[]): Promise<boolean> => {
+    if (docsList.length === 0) return true;
+    // Mark all target residents unsynced before any batch commit so onSnapshot cannot revert sibling docs mid-sync
+    docsList.forEach((docRes) => markDocUnsynced('warga', docRes.id));
+    if (isQuotaExhaustedToday()) return false;
+    try {
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < docsList.length; i += CHUNK_SIZE) {
+        const chunk = docsList.slice(i, i + CHUNK_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach((docRes) => {
+          batch.set(doc(db, 'warga', docRes.id), sanitizeForFirestore(docRes));
+        });
+        await batch.commit();
+        chunk.forEach((docRes) => clearDocUnsynced('warga', docRes.id));
+      }
+      return true;
+    } catch (err) {
+      handleFirestoreWriteFailure(err, `batchSyncResidentsToCloud (${docsList.length} docs)`, true);
       return false;
     }
   };
@@ -2535,7 +2558,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const currMonthKey = getCurrentWibMonthKey();
-    if (cloudRolloverDoneForMonthRef.current === currMonthKey || isRunningCloudRepairRef.current) {
+    if (isRunningCloudRepairRef.current) {
+      return;
+    }
+    if (cloudRolloverDoneForMonthRef.current === currMonthKey) {
+      // Subsequent cloud snapshots: keep preNovJimpitanDeficit <-> previousMonthsJimpitanDeficit synced
+      const quickReconcile = buildReconciledResidentsJimpitan(
+        residentsRef.current,
+        jimpitReportsRef.current,
+        transactionsRef.current,
+        currMonthKey,
+        { rebuildPrevDeficitFromLedger: false, ledgerAlreadyV2Plus: true }
+      );
+      if (quickReconcile.changed) {
+        residentsRef.current = quickReconcile.updatedResidents;
+        setResidents(quickReconcile.updatedResidents);
+        syncCurrentUserFromResidents(quickReconcile.updatedResidents);
+        localStorage.setItem('grisspo_residents', JSON.stringify(quickReconcile.updatedResidents));
+        batchSyncResidentsToCloud(quickReconcile.modified).catch(() => {});
+      }
       return;
     }
 
@@ -2550,10 +2591,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (snap.exists()) rolloverData = snap.data();
         } catch {
           // Offline or permission fallback: rely on local flag safely without multi-rollover
+          const localV4 = localStorage.getItem('grisspo_jimpit_ledger_v4_month');
           const localV3 = localStorage.getItem('grisspo_jimpit_ledger_v3_month');
           const localV2 = localStorage.getItem('grisspo_jimpit_ledger_v2_month');
           rolloverData =
-            localV3 === currMonthKey
+            localV4 === currMonthKey
+              ? { ledgerVersion: 4, lastRolloverMonth: currMonthKey, pointsRecoveredV1: true }
+              : localV3 === currMonthKey
               ? { ledgerVersion: 3, lastRolloverMonth: currMonthKey, pointsRecoveredV1: true }
               : localV2 === currMonthKey
               ? { ledgerVersion: 2, lastRolloverMonth: currMonthKey, pointsRecoveredV1: true }
@@ -2563,7 +2607,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const ledgerAlreadyV2Plus = Boolean(rolloverData && (rolloverData.ledgerVersion || 0) >= 2);
         const needsLedgerRepair =
           !rolloverData ||
-          (rolloverData.ledgerVersion || 0) < 3 ||
+          (rolloverData.ledgerVersion || 0) < 4 ||
           rolloverData.lastRolloverMonth !== currMonthKey;
         const needsPointsRecovery = !rolloverData || !rolloverData.pointsRecoveredV1;
 
@@ -2808,22 +2852,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setResidents(workingResidents);
           syncCurrentUserFromResidents(workingResidents);
           localStorage.setItem('grisspo_residents', JSON.stringify(workingResidents));
-          for (const modRes of modifiedResidentsMap.values()) {
-            if (isQuotaExhaustedToday()) break;
-            await safeCloudWrite('warga', modRes.id, modRes);
-          }
+          await batchSyncResidentsToCloud(Array.from(modifiedResidentsMap.values()));
         }
 
         localStorage.setItem('grisspo_last_jimpit_rollover_month', currMonthKey);
         localStorage.setItem('grisspo_jimpit_ledger_v2_month', currMonthKey);
         localStorage.setItem('grisspo_jimpit_ledger_v3_month', currMonthKey);
+        localStorage.setItem('grisspo_jimpit_ledger_v4_month', currMonthKey);
         cloudRolloverDoneForMonthRef.current = currMonthKey;
 
         if (!isQuotaExhaustedToday()) {
           await setDoc(
             rolloverRef,
             sanitizeForFirestore({
-              ledgerVersion: 3,
+              ledgerVersion: 4,
               lastRolloverMonth: currMonthKey,
               pointsRecoveredV1: true,
               updatedAt: new Date().toISOString()
@@ -3503,7 +3545,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Helper: Recalculate historical & pre-November jimpitan state and sync modified warga to Firebase
+  // Helper: Recalculate historical & pre-November jimpitan state and sync modified warga to Firebase atomically
   const reconcileAndPersistJimpitanState = async (
     baseResidents: Resident[],
     reportsList: JimpitDailyReport[],
@@ -3522,9 +3564,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setResidents(resCheck.updatedResidents);
       syncCurrentUserFromResidents(resCheck.updatedResidents);
       localStorage.setItem('grisspo_residents', JSON.stringify(resCheck.updatedResidents));
-      for (const modRes of resCheck.modified) {
-        await safeCloudWrite('warga', modRes.id, modRes).catch(() => {});
-      }
+      await batchSyncResidentsToCloud(resCheck.modified);
       return resCheck.updatedResidents;
     }
     return baseResidents;
@@ -3535,23 +3575,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const prevExisting = residentsRef.current.find((r) => r.id === resident.id);
     let cleanRes = sanitizeForFirestore(resident);
 
-    const preNovExplicitlyChanged =
+    const hasNewPreNov = cleanRes.preNovJimpitanDeficit !== undefined && cleanRes.preNovJimpitanDeficit !== null;
+    const hasOldPreNov =
+      prevExisting?.preNovJimpitanDeficit !== undefined && prevExisting?.preNovJimpitanDeficit !== null;
+
+    const preNovExplicitlyChanged = Boolean(
       prevExisting &&
-      cleanRes.preNovJimpitanDeficit !== undefined &&
-      cleanRes.preNovJimpitanDeficit !== prevExisting.preNovJimpitanDeficit;
+        hasNewPreNov &&
+        (!hasOldPreNov ||
+          Number(cleanRes.preNovJimpitanDeficit) !== Number(prevExisting.preNovJimpitanDeficit))
+    );
+
+    const prevDeficitChanged = Boolean(
+      prevExisting &&
+        cleanRes.previousMonthsJimpitanDeficit !== undefined &&
+        Number(cleanRes.previousMonthsJimpitanDeficit || 0) !==
+          Number(prevExisting.previousMonthsJimpitanDeficit || 0)
+    );
 
     // If DataWarga changed previousMonthsJimpitanDeficit directly without changing preNovJimpitanDeficit,
-    // reflect that manual delta onto preNovJimpitanDeficit so pre-Nov edits persist across rollovers & months
-    if (
-      prevExisting &&
-      !preNovExplicitlyChanged &&
-      cleanRes.previousMonthsJimpitanDeficit !== undefined &&
-      cleanRes.previousMonthsJimpitanDeficit !== prevExisting.previousMonthsJimpitanDeficit
-    ) {
+    // reflect that manual delta onto preNovJimpitanDeficit so edits persist across rollovers & months
+    if (prevExisting && !preNovExplicitlyChanged && prevDeficitChanged) {
       const deltaPrev =
         (Number(cleanRes.previousMonthsJimpitanDeficit) || 0) -
         (Number(prevExisting.previousMonthsJimpitanDeficit) || 0);
-      const basePreNov = Number(prevExisting.preNovJimpitanDeficit ?? 0) || 0;
+      const inferredRes = buildReconciledResidentsJimpitan(
+        [prevExisting],
+        jimpitReportsRef.current,
+        transactionsRef.current,
+        getCurrentWibMonthKey(),
+        { rebuildPrevDeficitFromLedger: true, ledgerAlreadyV2Plus: true }
+      ).updatedResidents[0];
+      const basePreNov = hasOldPreNov
+        ? Number(prevExisting.preNovJimpitanDeficit) || 0
+        : (inferredRes?.preNovJimpitanDeficit ?? 0);
       cleanRes = sanitizeForFirestore({
         ...cleanRes,
         preNovJimpitanDeficit: Math.max(0, basePreNov + deltaPrev)
@@ -3559,7 +3616,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     let next = residentsRef.current.map((r) => (r.id === cleanRes.id ? cleanRes : r));
-    if (preNovExplicitlyChanged) {
+    if (preNovExplicitlyChanged || prevDeficitChanged) {
       const resCheck = buildReconciledResidentsJimpitan(
         next,
         jimpitReportsRef.current,
@@ -3613,9 +3670,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     reconciled.modified.forEach((m) => docsToSync.set(m.id, m));
 
-    for (const docRes of docsToSync.values()) {
-      await safeCloudWrite('warga', docRes.id, docRes);
-    }
+    await batchSyncResidentsToCloud(Array.from(docsToSync.values()));
   };
 
   const toggleBerkasKependudukan = async (

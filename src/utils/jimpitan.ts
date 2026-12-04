@@ -326,13 +326,16 @@ export function computeMonthlyJimpitanSnapshot(
       resolvedPaid = (selectedMonthKey === '2026-10' ? (seedRes?.jimpitanPaidMonth ?? target) : 0) + surplusPre;
       resolvedCurDeficit = target > 0 ? Math.max(0, target - resolvedPaid) : 0;
     } else if (selectedMonthKey === currentMonthKey && !hasNovReports && options?.preferStoredForCurrentMonth) {
-      resolvedPrev =
-        r.previousMonthsJimpitanDeficit !== undefined
-          ? Math.max(0, Number(r.previousMonthsJimpitanDeficit) || 0)
-          : preNovBaseline;
-      const dailyCur = dailyByMonth[currentMonthKey]?.[hKey] || 0;
       const settledCur = settlementByMonth[currentMonthKey]?.[hKey] || 0;
-      const ledgerCur = dailyCur + (settledCur > 0 && resolvedPrev === 0 ? settledCur : 0);
+      const prevFromPreNov = Math.max(0, preNovBaseline - settledCur);
+      const hasExplicitPreNov = r.preNovJimpitanDeficit !== undefined && r.preNovJimpitanDeficit !== null;
+      resolvedPrev = hasExplicitPreNov
+        ? prevFromPreNov
+        : r.previousMonthsJimpitanDeficit !== undefined
+          ? Math.max(prevFromPreNov, Number(r.previousMonthsJimpitanDeficit) || 0)
+          : prevFromPreNov;
+      const dailyCur = dailyByMonth[currentMonthKey]?.[hKey] || 0;
+      const ledgerCur = dailyCur + Math.max(0, settledCur - Math.min(preNovBaseline, settledCur));
       resolvedPaid = Math.max(r.jimpitanPaidMonth || 0, ledgerCur);
       resolvedCurDeficit = target > 0 ? Math.max(0, target - resolvedPaid) : 0;
     } else {
@@ -362,11 +365,13 @@ export function computeMonthlyJimpitanSnapshot(
         const surplusForMonth = settledInM - deductPrev;
         let paidInM = dailyInM + surplusForMonth;
 
-        // If Superadmin adjusted live resident fields for current month
+        // If Superadmin adjusted live resident fields for current month, still honor explicit preNovJimpitanDeficit ledger
         if (options?.preferStoredForCurrentMonth && mKey === currentMonthKey) {
-          const effectivePrev =
-            r.previousMonthsJimpitanDeficit !== undefined
-              ? Math.max(0, Number(r.previousMonthsJimpitanDeficit) || 0)
+          const hasExplicitPreNov = r.preNovJimpitanDeficit !== undefined && r.preNovJimpitanDeficit !== null;
+          const effectivePrev = hasExplicitPreNov
+            ? prevAfterSettlement
+            : r.previousMonthsJimpitanDeficit !== undefined
+              ? Math.max(prevAfterSettlement, Number(r.previousMonthsJimpitanDeficit) || 0)
               : prevAfterSettlement;
           paidInM = Math.max(paidInM, r.jimpitanPaidMonth || 0);
           resolvedPrev = effectivePrev;
@@ -510,13 +515,15 @@ export function buildReconciledResidentsJimpitan(
 
     const row = snapshot.rowsById[r.id];
     const target = getResidentJimpitanTarget(r);
+    const hasExplicitPreNov = r.preNovJimpitanDeficit !== undefined && r.preNovJimpitanDeficit !== null;
 
-    // Non-wajib residents with 0 arrears: keep currentMonth paid at 0, preserve preNov baseline
+    // Non-wajib residents with 0 arrears: keep currentMonth paid at 0, preserve & reconcile preNov baseline
     if (!row || target === 0) {
       const nextPaidNonWajib = row ? row.paid : 0;
-      const nextPrevNonWajib = options.rebuildPrevDeficitFromLedger
-        ? (row ? row.prevDeficit : resolvedPreNov)
-        : (r.previousMonthsJimpitanDeficit ?? resolvedPreNov);
+      const nextPrevNonWajib =
+        options.rebuildPrevDeficitFromLedger || hasExplicitPreNov
+          ? (row ? row.prevDeficit : resolvedPreNov)
+          : (r.previousMonthsJimpitanDeficit ?? resolvedPreNov);
       if (
         nextPaidNonWajib !== (r.jimpitanPaidMonth || 0) ||
         nextPrevNonWajib !== (r.previousMonthsJimpitanDeficit || 0) ||
@@ -540,8 +547,8 @@ export function buildReconciledResidentsJimpitan(
     const nextPaid = row.paid;
     let nextPrev = r.previousMonthsJimpitanDeficit || 0;
 
-    if (options.rebuildPrevDeficitFromLedger) {
-      if (hasNovReports) {
+    if (options.rebuildPrevDeficitFromLedger || hasExplicitPreNov) {
+      if (hasNovReports || hasExplicitPreNov) {
         nextPrev = row.prevDeficit;
       } else {
         nextPrev = Math.max(resolvedPreNov, r.previousMonthsJimpitanDeficit ?? resolvedPreNov);
