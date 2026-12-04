@@ -6,17 +6,52 @@ export interface SystemUpdateRelease {
   highlights: string[];
 }
 
-export const APP_VERSION = 'v1.9.16';
-export const APP_BUILD_DATE = '30 November 2026';
-export const APP_BUILD_CODE = '2026.11.30-v1.9.16';
-export const APP_RELEASE_NAME = 'Penyelarasan Rumus Saldo Awal, Pemasukan, Pengeluaran & Saldo Akhir Bulanan';
+export const APP_VERSION = 'v1.9.17';
+export const APP_BUILD_DATE = '4 Desember 2026';
+export const APP_BUILD_CODE = '2026.12.04-v1.9.17';
+export const APP_RELEASE_NAME = 'Sinkronisasi GRISS-Poin, Akumulasi Jimpitan Desember & Tunggakan Pra-November';
+
+export function parseVersionTuple(versionStr?: string): number[] {
+  if (!versionStr) return [0, 0, 0];
+  const cleaned = String(versionStr).trim().replace(/^v/i, '');
+  const parts = cleaned.split('.').map((p) => {
+    const n = parseInt(p.replace(/[^\d]/g, ''), 10);
+    return Number.isFinite(n) ? n : 0;
+  });
+  while (parts.length < 3) parts.push(0);
+  return parts;
+}
+
+export function compareAppVersions(a?: string, b?: string): number {
+  const va = parseVersionTuple(a);
+  const vb = parseVersionTuple(b);
+  const len = Math.max(va.length, vb.length);
+  for (let i = 0; i < len; i++) {
+    const da = va[i] ?? 0;
+    const db = vb[i] ?? 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
 
 export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
+  {
+    version: 'v1.9.17',
+    releaseDate: '4 Desember 2026',
+    releaseTitle: 'Sinkronisasi GRISS-Poin, Akumulasi Jimpitan Desember & Tunggakan Pra-November',
+    badge: 'Terbaru',
+    highlights: [
+      'Sinkronisasi Versi Aplikasi Real-Time via Firebase: Nomor versi aktif, kode build, dan metadata rilis aplikasi kini tersinkronisasi otomatis ke Cloud Firestore (system_settings/app_version) lintas seluruh perangkat.',
+      'Pemulihan & Sinkronisasi GRISS-Poin Warga: Poin loyalitas seluruh warga dipulihkan ke posisi akurat dan disinkronkan secara real-time dengan Firebase dari riwayat poin, absensi kegiatan, jimpitan, dan pembayaran kas.',
+      'Koreksi Akumulasi Lalu, Tutup Buku Desember & Laporan Periode Bulanan: Akumulasi lalu pada menu Jimpitan kini menghitung tepat kekurangan s.d. tanggal terakhir bulan sebelumnya (30 November 2026), pencatatan jimpitan Desember selaras penuh dengan bulan lalu, dan filter laporan bulanan menampilkan data persis sesuai bulan yang dipilih.',
+      'Akumulasi Tunggakan Jimpitan Sebelum November: Inputan kekurangan jimpitan pra-November (preNovJimpitanDeficit) kini terakumulasi otomatis ke sistem jimpitan warga, opsi pelunasan, Data Warga, serta ekspor PDF & Excel.'
+    ]
+  },
   {
     version: 'v1.9.16',
     releaseDate: '30 November 2026',
     releaseTitle: 'Penyelarasan Rumus Saldo Awal, Pemasukan, Pengeluaran & Saldo Akhir Bulanan',
-    badge: 'Terbaru',
     highlights: [
       'Penyelarasan Rumus Akuntansi Kas Bulanan: Laporan kas bulanan disesuaikan secara presisi di mana Saldo Awal Bulan Berjalan merupakan Saldo Akhir Bulan Sebelumnya, Total Pemasukan dan Total Pengeluaran adalah mutasi transaksi di bulan berjalan, dan Saldo Akhir diperoleh dari rumus: Saldo Awal + Pemasukan - Pengeluaran.'
     ]
@@ -25,7 +60,6 @@ export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
     version: 'v1.9.15',
     releaseDate: '29 November 2026',
     releaseTitle: 'Logo GSS & Fitur Cek History Jimpitanku di Kartu Tagihan Dashboard',
-    badge: 'Terbaru',
     highlights: [
       'Pembaruan Logo GSS: Tulisan logo aplikasi pada header navigasi dan halaman login telah diperbarui dari "GS" menjadi "GSS".',
       'Fitur Cek History Jimpitanku di Dashboard: Ditambahkan widget interaktif "Cek History Jimpitanku" pada kartu tagihan rumah di dashboard. Setiap warga dapat memilih tanggal tertentu dan langsung melihat nominal jimpitan rumah mereka yang tercatat pada tanggal tersebut.'
@@ -35,7 +69,6 @@ export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
     version: 'v1.9.14',
     releaseDate: '28 November 2026',
     releaseTitle: 'Upload Bukti Pengeluaran Kas (JPEG, BMP, JPG, Maks. 1MB)',
-    badge: 'Terbaru',
     highlights: [
       'Upload Bukti Pengeluaran Kas: Pada formulir pencatatan transaksi keluar (pengeluaran), ditambahkan opsi unggah (upload) bukti pengeluaran dengan format yang didukung meliputi JPEG, BMP, dan JPG dengan batas ukuran maksimal 1MB (bersifat opsional / tidak wajib diisi).'
     ]
@@ -44,7 +77,6 @@ export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
     version: 'v1.9.13',
     releaseDate: '28 November 2026',
     releaseTitle: 'Otomatisasi Denda Kelompok Ronda Tidak Aktif (Rp 15.000) & Integrasi Kas',
-    badge: 'Terbaru',
     highlights: [
       'Otomatisasi Denda Kelompok Ronda Tidak Aktif: Sistem secara otomatis mendeteksi hari-hari yang terlewat tanpa input jimpitan harian (lewat pukul 01.00 WIB pada hari berikutnya), dan mengenakan denda sebesar Rp 15.000 per kelompok ronda.',
       'Notifikasi Dashboard & Integrasi Kas: Informasi lengkap mengenai tim ronda yang tidak aktif (beserta daftar nama anggota) tampil di dashboard seluruh warga. Pembayaran denda langsung terhubung dan tercatat ke kas paguyuban serta tagihan penanggung jawab ronda.'
@@ -54,7 +86,6 @@ export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
     version: 'v1.9.12',
     releaseDate: '28 November 2026',
     releaseTitle: 'Multi-Pilihan Iuran Warga (Bulanan 25k, Bulanan & Sampah 50k, Sewa Parkir 30k) & Sinkronisasi Keuangan',
-    badge: 'Terbaru',
     highlights: [
       'Multi-Pilihan Iuran Warga di Data Warga: Admin/Superadmin diizinkan untuk menambahkan lebih dari satu pilihan iuran warga secara kombinasi per warga (Pilihan: Iuran Bulanan 25k, Iuran Bulanan dan Sampah 50k, Biaya Sewa Parkir 30k).',
       'Sinkronisasi Keuangan, Tunggakan & Kwitansi: Total kalkulasi iuran bulanan warga secara otomatis tersinkronisasi penuh dengan laporan keuangan, perhitungan tunggakan/arrears, dan penerbitan kwitansi digital.'
@@ -64,7 +95,6 @@ export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
     version: 'v1.9.11',
     releaseDate: '28 November 2026',
     releaseTitle: 'Pembersihan Kartu Pengumuman Pengurus & Duplikasi Jadwal Ronda di Dashboard',
-    badge: 'Terbaru',
     highlights: [
       'Penghapusan Kartu Pengumuman Penting Pengurus: Kartu "Pengumuman Penting Pengurus" telah dihapus dari halaman dashboard utama.',
       'Pembersihan Duplikasi Kartu Jadwal Ronda: Kartu duplikat "Jadwal Ronda Malam Ini" yang tampil ganda di dashboard kini telah dibersihkan sehingga hanya menyisakan satu widget widget ronda utama yang rapi dan optimal.'
@@ -74,7 +104,6 @@ export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
     version: 'v1.9.10',
     releaseDate: '27 November 2026',
     releaseTitle: 'Penyederhanaan Dashboard (Penghapusan Kartu Keaktifan Ronda & Akses Cepat)',
-    badge: 'Terbaru',
     highlights: [
       'Penyederhanaan Tampilan Dashboard Utama: Kartu "Chart Keaktifan Warga Hadir Ronda" dan kartu "Akses Cepat Layanan" telah dihapus dari halaman dashboard utama untuk membuat tampilan dashboard lebih rapi, bersih, dan ringkas.'
     ]
@@ -83,7 +112,6 @@ export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
     version: 'v1.9.9',
     releaseDate: '27 November 2026',
     releaseTitle: 'Penambahan Fasilitas Sewa Lahan Parkir & Carport (Rp 30.000 / Bulan)',
-    badge: 'Terbaru',
     highlights: [
       'Menu Sewa Lahan Parkir / Carport: Ditambahkan opsi fasilitas baru pada menu Sewa Fasum yaitu "Sewa Lahan Parkir / Carport" dengan tarif resmi Rp 30.000 / bulan.',
       'Integrasi Pemesanan & Kas: Warga dapat langsung melakukan pemesanan dan pembayaran sewa lahan parkir lingkungan perumahan yang terhubung otomatis dengan buku kas dan laporan keuangan.'
@@ -93,7 +121,6 @@ export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
     version: 'v1.9.8',
     releaseDate: '26 November 2026',
     releaseTitle: 'Penyempurnaan Hak Akses Petugas Ronda Terjadwal untuk Absen & Jimpitan',
-    badge: 'Terbaru',
     highlights: [
       'Otorisasi Penuh Petugas Ronda Terjadwal: Setiap warga yang terdaftar sebagai petugas ronda pada jadwal 7 hari kini dijamin memiliki hak penuh untuk melakukan absensi ronda dan mengirimkan input jimpitan harian.',
       'Resolusi Kendala Akun B25 (Dewa Anugrah Senki): Pengecekan otorisasi petugas (isAnyRondaOfficer) kini mendeteksi akun dengan sempurna sehingga kendala izin akses absensi dan input jimpit pada akun B25 teratasi sepenuhnya.'
@@ -103,7 +130,6 @@ export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
     version: 'v1.9.7',
     releaseDate: '26 November 2026',
     releaseTitle: 'Perbaikan Pencocokan Petugas Ronda & Input Jimpitan Dewa Anugrah Senki',
-    badge: 'Terbaru',
     highlights: [
       'Sinkronisasi Nama & Jadwal Ronda Dewa Anugrah Senki: Nama warga untuk Rumah B 25 diperbarui menjadi "DEWA ANUGRAH SENKI" serta diperluas kamus alias pencocokan nama ronda (dewa, dewo, dewa anugrah senki, senki, anugrah).',
       'Kelancaran Input Jimpitan Petugas: Petugas ronda terjadwal (termasuk Bpk. Dewa Anugrah Senki di hari Kamis) kini dapat dengan lancar melakukan absensi dan menginput jimpitan harian tanpa kendala otorisasi.'
@@ -113,7 +139,6 @@ export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
     version: 'v1.9.6',
     releaseDate: '24 November 2026',
     releaseTitle: 'Penambahan Role Koordinator Kamtibmas & Hak Akses Ganti PIN Portal',
-    badge: 'Terbaru',
     highlights: [
       'Role Baru "Koordinator Kamtibmas": Ditambahkan role resmi pengurus Koordinator Kamtibmas (dijabat oleh Bpk. Joko Tri - Rumah C 12) yang terintegrasi penuh dalam struktur pengurus dan hak akses sistem.',
       'Hak Akses Penggantian PIN Portal: Kode/PIN Portal gerbang perumahan kini tidak hanya dapat diganti dan dikelola oleh Superadmin, tetapi juga secara resmi dapat diubah dan dikelola oleh Koordinator Kamtibmas.'
@@ -123,7 +148,6 @@ export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
     version: 'v1.9.5',
     releaseDate: '23 November 2026',
     releaseTitle: 'Penguncian Otomatis Seluruh Menu (Kecuali Jimpit) Penunggak >= 2 Bulan',
-    badge: 'Terbaru',
     highlights: [
       'Kunci Otomatis Sistem (Kecuali Menu Jimpit): Pengguna yang memiliki tunggakan iuran bulanan 2 bulan atau lebih otomatis terkunci aksesnya pada seluruh menu navigasi (Dashboard, PIN Portal, Keuangan, Info, Inventaris, Forum, Info Blast, Kontak Penting) dan langsung diarahkan ke menu Jimpit.',
       'Pembukaan Akses Otomatis & Konfirmasi Bendahara 1: Banner pemberitahuan sistem menyediakan akses langsung pelunasan tunggakan dan konfirmasi ke WhatsApp Bendahara 1; seluruh menu otomatis terbuka kembali segera setelah tunggakan dilunasi.'
@@ -263,7 +287,6 @@ export const SYSTEM_UPDATE_HISTORY: SystemUpdateRelease[] = [
     version: 'v1.8.0',
     releaseDate: '12 November 2026',
     releaseTitle: 'Perbaikan Absensi Ronda, Aturan Baru Jimpitan & Konfirmasi Keamanan Global',
-    badge: 'Terbaru',
     highlights: [
       'Perbaikan Absensi Ronda Real-Time: Absensi ronda kini selalu tersinkronisasi dari database cloud, mendukung pembaruan ulang pada hari yang sama, dan memperbaiki pencocokan nama petugas.',
       'Integrasi Pemasukan Jimpitan Langsung ke Kas & History Jimpitan: Pemasukan jimpitan harian maupun pelunasan tidak lagi masuk ke Riwayat Pembayaran Kas, bebas duplikasi kwitansi, namun langsung menambah Total Pemasukan dan Saldo Kas Paguyuban.',

@@ -6,7 +6,8 @@ import {
   APP_RELEASE_NAME,
   SYSTEM_UPDATE_HISTORY
 } from '../data/versionInfo';
-import { Sparkles, X, CheckCircle2, Calendar, Tag, ShieldCheck, Layers } from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { RefreshCw, X, CheckCircle2, Calendar, Tag, ShieldCheck, Layers } from 'lucide-react';
 
 interface VersionChangelogModalProps {
   isOpen: boolean;
@@ -14,7 +15,13 @@ interface VersionChangelogModalProps {
 }
 
 export const VersionChangelogModal: React.FC<VersionChangelogModalProps> = ({ isOpen, onClose }) => {
+  const { appVersionInfo, hasNewerCloudVersion } = useApp();
   if (!isOpen) return null;
+
+  const activeVersion = appVersionInfo?.version || APP_VERSION;
+  const activeBuildDate = appVersionInfo?.buildDate || APP_BUILD_DATE;
+  const activeBuildCode = appVersionInfo?.buildCode || APP_BUILD_CODE;
+  const activeReleaseName = appVersionInfo?.releaseName || APP_RELEASE_NAME;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
@@ -32,29 +39,44 @@ export const VersionChangelogModal: React.FC<VersionChangelogModalProps> = ({ is
               <Layers size={26} />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-black tracking-wider text-amber-300 uppercase">
                   Riwayat Versi &amp; Pembaruan Sistem
                 </span>
                 <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold border border-emerald-500/30">
-                  {APP_VERSION} Stable
+                  {activeVersion} Stable
                 </span>
               </div>
               <h2 className="text-xl font-black tracking-tight text-white mt-0.5">
-                Portal GRISSPO &bull; {APP_RELEASE_NAME}
+                Portal GRISSPO &bull; {activeReleaseName}
               </h2>
               <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300 mt-1">
                 <span className="flex items-center gap-1">
                   <Calendar size={12} className="text-emerald-400" />
-                  <span>Build: {APP_BUILD_DATE}</span>
+                  <span>Build: {activeBuildDate}</span>
                 </span>
                 <span className="text-slate-500">&bull;</span>
                 <span className="font-mono text-[10px] bg-slate-800 px-1.5 py-0.2 rounded border border-slate-700">
-                  Code: {APP_BUILD_CODE}
+                  Code: {activeBuildCode}
                 </span>
               </div>
             </div>
           </div>
+          {hasNewerCloudVersion && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-500/20 border border-amber-400/40 px-3 py-2 text-xs text-amber-100">
+              <span>
+                Versi terbaru <strong>{activeVersion}</strong> telah tersedia di Firebase Cloud. Muat ulang halaman untuk menerapkan pembaruan.
+              </span>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] transition cursor-pointer"
+              >
+                <RefreshCw size={12} />
+                <span>Muat Ulang</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Modal Body: Timeline of updates */}

@@ -45,7 +45,9 @@ const MainApp: React.FC = () => {
     currentUser,
     residents,
     inactivityNotice,
-    clearInactivityNotice
+    clearInactivityNotice,
+    appVersionInfo,
+    hasNewerCloudVersion
   } = useApp();
   const [isLoginOpen, setIsLoginOpen] = useState(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
@@ -216,11 +218,21 @@ const MainApp: React.FC = () => {
           <div className="flex flex-wrap items-center justify-center gap-2">
             <span className="inline-flex items-center gap-1.5 bg-slate-900 text-white text-[11px] font-black px-3 py-1 rounded-full shadow-xs">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span>Versi Aplikasi: {APP_VERSION}</span>
+              <span>Versi Aplikasi: {appVersionInfo?.version || APP_VERSION}</span>
             </span>
             <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2.5 py-0.5 rounded-full font-mono">
-              Build {APP_BUILD_DATE}
+              Build {appVersionInfo?.buildDate || APP_BUILD_DATE}
             </span>
+            {hasNewerCloudVersion && (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center gap-1 text-[11px] font-black text-amber-800 hover:text-amber-950 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-2.5 py-0.5 rounded-full transition cursor-pointer"
+                title="Versi terbaru tersedia di Firebase Cloud, klik untuk muat ulang"
+              >
+                <span>Pembaruan Tersedia &bull; Muat Ulang</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setIsVersionChangelogOpen(true)}

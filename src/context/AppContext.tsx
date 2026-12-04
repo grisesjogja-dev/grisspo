@@ -26,8 +26,16 @@ import {
   PaymentMethodType,
   ImportantContact,
   InfoBlast,
-  PortalPinConfig
+  PortalPinConfig,
+  AppVersionConfig
 } from '../types';
+import {
+  APP_VERSION,
+  APP_BUILD_DATE,
+  APP_BUILD_CODE,
+  APP_RELEASE_NAME,
+  compareAppVersions
+} from '../data/versionInfo';
 import {
   initialResidents,
   initialInventory,
@@ -557,6 +565,10 @@ interface AppContextType {
   portalPin: PortalPinConfig;
   updatePortalPin: (pinCode: string, periodLabel: string, notes?: string) => Promise<void>;
 
+  // App Version Firebase Cloud Sync
+  appVersionInfo: AppVersionConfig;
+  hasNewerCloudVersion: boolean;
+
   // Sync state
   isCloudSynced: boolean;
   lastSyncedAt: string;
@@ -651,6 +663,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     return defaultPortalPin;
   });
+
+  const defaultAppVersionInfo: AppVersionConfig = {
+    version: APP_VERSION,
+    buildDate: APP_BUILD_DATE,
+    buildCode: APP_BUILD_CODE,
+    releaseName: APP_RELEASE_NAME
+  };
+
+  const [appVersionInfo, setAppVersionInfo] = useState<AppVersionConfig>(() => {
+    try {
+      const saved = localStorage.getItem('grisspo_app_version');
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<AppVersionConfig>;
+        if (parsed?.version && compareAppVersions(parsed.version, APP_VERSION) > 0) {
+          return {
+            version: parsed.version,
+            buildDate: parsed.buildDate || APP_BUILD_DATE,
+            buildCode: parsed.buildCode || parsed.version,
+            releaseName: parsed.releaseName || APP_RELEASE_NAME,
+            updatedAt: parsed.updatedAt
+          };
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return defaultAppVersionInfo;
+  });
+
+  const hasSyncedAppVersionToCloudRef = useRef<boolean>(false);
+  const hasNewerCloudVersion = compareAppVersions(appVersionInfo.version, APP_VERSION) > 0;
 
   // Active Sessions & 30-min Inactivity Tracking
   const [activeSessions, setActiveSessions] = useState<ActiveSession[]>([]);
@@ -1765,6 +1808,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       hasLoadedPointLogsFromCloudRef.current = true;
 
       setCloudLoadVersion((v) => v + 1);
+      try {
+        const verRef = doc(db, 'system_settings', 'app_version');
+        const verSnap = await getDoc(verRef);
+        const cloudData = verSnap.exists() ? (verSnap.data() as Partial<AppVersionConfig>) : null;
+        const cmp = cloudData?.version ? compareAppVersions(cloudData.version, APP_VERSION) : -1;
+        const buildCmp =
+          cmp === 0 && cloudData?.buildCode ? cloudData.buildCode.localeCompare(APP_BUILD_CODE) : cmp;
+        if (cloudData?.version && (cmp > 0 || (cmp === 0 && buildCmp >= 0))) {
+          const synced: AppVersionConfig = {
+            version: cloudData.version,
+            buildDate: cloudData.buildDate || APP_BUILD_DATE,
+            buildCode: cloudData.buildCode || APP_BUILD_CODE,
+            releaseName: cloudData.releaseName || APP_RELEASE_NAME,
+            updatedAt: cloudData.updatedAt
+          };
+          setAppVersionInfo(synced);
+          localStorage.setItem('grisspo_app_version', JSON.stringify(synced));
+        } else if (!isQuotaExhaustedToday()) {
+          const payload: AppVersionConfig = {
+            version: APP_VERSION,
+            buildDate: APP_BUILD_DATE,
+            buildCode: APP_BUILD_CODE,
+            releaseName: APP_RELEASE_NAME,
+            updatedAt: new Date().toISOString()
+          };
+          setAppVersionInfo(payload);
+          localStorage.setItem('grisspo_app_version', JSON.stringify(payload));
+          await setDoc(verRef, payload, { merge: true });
+        }
+      } catch (verErr) {
+        console.warn('Manual sync app_version notice:', verErr);
+      }
       await flushUnsyncedToCloud();
       await recoverLocalPetugasReportsToCloud();
       setIsCloudSynced(true);
@@ -1795,6 +1870,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let unsubInfoBlasts: (() => void) | undefined;
     let unsubPinPortal: (() => void) | undefined;
     let unsubPointLogs: (() => void) | undefined;
+    let unsubAppVersion: (() => void) | undefined;
 
     // Check Cloud Seed Status once so other devices NEVER resurrect deleted documents or burn write quota
     const checkCloudSeedStatus = async () => {
@@ -2274,6 +2350,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }, (err) => {
         console.warn('Firestore point_logs listener notice:', err.message);
       });
+
+      // 19. App Version Real-Time Listener & Cloud Sync
+      unsubAppVersion = onSnapshot(doc(db, 'system_settings', 'app_version'), (snapshot) => {
+        if (snapshot.exists()) {
+          const data = snapshot.data() as Partial<AppVersionConfig>;
+          const cloudVer = data?.version || '';
+          const cmp = compareAppVersions(cloudVer, APP_VERSION);
+          const buildCmp = cmp === 0 ? String(data?.buildCode || '').localeCompare(APP_BUILD_CODE) : cmp;
+
+          if (cloudVer && (cmp > 0 || (cmp === 0 && buildCmp >= 0))) {
+            const synced: AppVersionConfig = {
+              version: cloudVer,
+              buildDate: data.buildDate || APP_BUILD_DATE,
+              buildCode: data.buildCode || APP_BUILD_CODE,
+              releaseName: data.releaseName || APP_RELEASE_NAME,
+              updatedAt: data.updatedAt
+            };
+            setAppVersionInfo(synced);
+            localStorage.setItem('grisspo_app_version', JSON.stringify(synced));
+            return;
+          }
+
+          if (!isQuotaExhaustedToday() && !hasSyncedAppVersionToCloudRef.current) {
+            hasSyncedAppVersionToCloudRef.current = true;
+            const payload: AppVersionConfig = {
+              version: APP_VERSION,
+              buildDate: APP_BUILD_DATE,
+              buildCode: APP_BUILD_CODE,
+              releaseName: APP_RELEASE_NAME,
+              updatedAt: new Date().toISOString()
+            };
+            setAppVersionInfo(payload);
+            localStorage.setItem('grisspo_app_version', JSON.stringify(payload));
+            setDoc(doc(db, 'system_settings', 'app_version'), payload, { merge: true }).catch((e) => {
+              handleFirestoreWriteFailure(e, 'sync app_version');
+            });
+          }
+        } else if (!isQuotaExhaustedToday() && !hasSyncedAppVersionToCloudRef.current) {
+          hasSyncedAppVersionToCloudRef.current = true;
+          const payload: AppVersionConfig = {
+            version: APP_VERSION,
+            buildDate: APP_BUILD_DATE,
+            buildCode: APP_BUILD_CODE,
+            releaseName: APP_RELEASE_NAME,
+            updatedAt: new Date().toISOString()
+          };
+          setAppVersionInfo(payload);
+          localStorage.setItem('grisspo_app_version', JSON.stringify(payload));
+          setDoc(doc(db, 'system_settings', 'app_version'), payload, { merge: true }).catch((e) => {
+            handleFirestoreWriteFailure(e, 'init app_version');
+          });
+        }
+      }, (err) => {
+        console.warn('Firestore app_version listener notice:', err.message);
+      });
     } catch (e) {
       console.warn('Firebase Firestore initialization notice:', e);
     }
@@ -2298,6 +2429,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubInfoBlasts?.();
       unsubPinPortal?.();
       unsubPointLogs?.();
+      unsubAppVersion?.();
     };
   }, []);
 
@@ -6201,6 +6333,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         portalPin,
         updatePortalPin,
+
+        appVersionInfo,
+        hasNewerCloudVersion,
 
         isPengurusOpen,
         setIsPengurusOpen,

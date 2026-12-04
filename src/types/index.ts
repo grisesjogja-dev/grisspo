@@ -372,3 +372,12 @@ export interface PortalPinConfig {
   notes?: string;
   history?: PortalPinHistoryItem[];
 }
+
+export interface AppVersionConfig {
+  version: string;
+  buildDate: string;
+  buildCode: string;
+  releaseName: string;
+  updatedAt?: string;
+}
+
