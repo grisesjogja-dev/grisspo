@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
 import { Transaction, JimpitDailyReport, Resident } from '../types';
 import { getResidentJimpitanTarget } from './security';
+import { MonthlyJimpitanSnapshot } from './jimpitan';
 
 /**
  * Export Financial Transactions to clean PDF
@@ -221,26 +222,53 @@ export function exportFinanceToExcel(transactions: Transaction[], currentBalance
 /**
  * Export Jimpitan Monthly Deficit & Report to Excel
  */
-export function exportJimpitanReportToExcel(residents: Resident[], reports: JimpitDailyReport[]) {
-  const data = residents.map((r, idx) => {
-    const targetMonthly = getResidentJimpitanTarget(r);
-    const paid = r.jimpitanPaidMonth || 0;
-    const deficit = targetMonthly > 0 ? Math.max(0, targetMonthly - paid) : 0;
+export function exportJimpitanReportToExcel(
+  residents: Resident[],
+  reports: JimpitDailyReport[],
+  snapshot?: MonthlyJimpitanSnapshot,
+  monthTitle?: string
+) {
+  const rows = snapshot
+    ? snapshot.rows
+    : residents.map((r) => {
+        const target = getResidentJimpitanTarget(r);
+        const paid = r.jimpitanPaidMonth || 0;
+        const curDeficit = target > 0 ? Math.max(0, target - paid) : 0;
+        const prevDeficit = r.previousMonthsJimpitanDeficit || 0;
+        return {
+          resident: r,
+          target,
+          paid,
+          curDeficit,
+          prevDeficit,
+          totalDeficit: curDeficit + prevDeficit,
+          isLunas: curDeficit === 0 && target > 0
+        };
+      });
+
+  const periodLabel = monthTitle || snapshot?.monthLabel || 'Bulan Berjalan';
+  const prevEndLabel = snapshot?.prevEndDateLabel || 'Bulan Lalu';
+
+  const data = rows.map((row, idx) => {
+    const { resident: r, target, paid, curDeficit, prevDeficit, totalDeficit } = row;
     return {
       No: idx + 1,
+      Periode: periodLabel,
       'No Rumah': r.houseNumber,
       'Nama Warga': r.name,
       Blok: r.block,
       'Status Rumah': r.statusRumah,
-      'Target Bulanan (Rp)': targetMonthly,
-      'Sudah Masuk (Rp)': paid,
-      'Kekurangan (Rp)': deficit,
+      'Target Bulanan (Rp)': target,
+      [`Sudah Masuk ${periodLabel} (Rp)`]: paid,
+      'Kurang Bulan Ini (Rp)': curDeficit,
+      [`Akumulasi Lalu s.d ${prevEndLabel} (Rp)`]: prevDeficit,
+      'Total Tunggakan (Rp)': totalDeficit,
       'Status Jimpitan':
-        targetMonthly === 0
+        target === 0
           ? 'Non-Wajib Jimpit (Rp 0)'
-          : deficit === 0
-          ? `LUNAS (Rp ${targetMonthly.toLocaleString('id-ID')})`
-          : `KURANG Rp ${deficit.toLocaleString('id-ID')}`
+          : totalDeficit === 0
+          ? `LUNAS (Rp ${target.toLocaleString('id-ID')})`
+          : `TUNGGAKAN Rp ${totalDeficit.toLocaleString('id-ID')}`
     };
   });
 
@@ -248,13 +276,18 @@ export function exportJimpitanReportToExcel(residents: Resident[], reports: Jimp
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, wsResidents, 'Status Jimpitan Warga');
 
-  // Sheet 2: Daily reports
+  // Sheet 2: Daily reports (filtered by selected month when snapshot is provided)
+  const filteredReports = snapshot?.monthKey
+    ? reports.filter((rep) => rep.date && rep.date.startsWith(snapshot.monthKey))
+    : reports;
+
   const dailyData: any[] = [];
-  reports.forEach((rep) => {
+  filteredReports.forEach((rep) => {
     rep.entries.forEach((entry) => {
       dailyData.push({
         Tanggal: rep.date,
         Hari: rep.day,
+        Jenis: rep.reportType === 'pelunasan' ? 'Pelunasan' : 'Jimpitan Harian',
         'No Rumah': entry.houseNumber,
         'Nama Warga': entry.residentName,
         'Nominal (Rp)': entry.nominal,
@@ -270,7 +303,8 @@ export function exportJimpitanReportToExcel(residents: Resident[], reports: Jimp
     XLSX.utils.book_append_sheet(wb, wsDaily, 'Riwayat Jimpitan Harian');
   }
 
-  XLSX.writeFile(wb, `Laporan_Jimpitan_GSS_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  const suffix = monthTitle ? monthTitle.replace(/\s+/g, '_') : new Date().toISOString().slice(0, 10);
+  XLSX.writeFile(wb, `Laporan_Jimpitan_GSS_${suffix}.xlsx`);
 }
 
 /**
@@ -391,27 +425,45 @@ export function exportDailyJimpitanToPDF(report: JimpitDailyReport) {
 }
 
 /**
- * Export Monthly Jimpitan Deficit & Master Table for all 58 residents to PDF
+ * Export Monthly Jimpitan Deficit & Master Table for all obliged residents to PDF
  */
 export function exportMonthlyJimpitanToPDF(
   residents: Resident[],
   _reports: JimpitDailyReport[],
-  monthTitle: string
+  monthTitle: string,
+  snapshot?: MonthlyJimpitanSnapshot
 ) {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
 
-  const obligedResidents = residents.filter((r) => getResidentJimpitanTarget(r) > 0);
-  const targetList = obligedResidents.length > 0 ? obligedResidents : residents;
-  const totalResidents = targetList.length;
-  const lunasCount = targetList.filter((r) => (r.jimpitanPaidMonth || 0) >= getResidentJimpitanTarget(r)).length;
-  const totalTerkumpul = targetList.reduce((acc, r) => acc + (r.jimpitanPaidMonth || 0), 0);
-  const totalTarget = targetList.reduce((acc, r) => acc + getResidentJimpitanTarget(r), 0);
-  const totalKekurangan = targetList.reduce((acc, r) => {
-    const t = getResidentJimpitanTarget(r);
-    const paid = r.jimpitanPaidMonth || 0;
-    return acc + (t > 0 ? Math.max(0, t - paid) : 0);
-  }, 0);
+  const fallbackObliged = residents.filter((r) => getResidentJimpitanTarget(r) > 0);
+  const fallbackList = fallbackObliged.length > 0 ? fallbackObliged : residents;
+  const rows = snapshot
+    ? snapshot.rows
+    : fallbackList.map((r) => {
+        const target = getResidentJimpitanTarget(r);
+        const paid = r.jimpitanPaidMonth || 0;
+        const curDeficit = target > 0 ? Math.max(0, target - paid) : 0;
+        const prevDeficit = r.previousMonthsJimpitanDeficit || 0;
+        return {
+          resident: r,
+          target,
+          paid,
+          curDeficit,
+          prevDeficit,
+          totalDeficit: curDeficit + prevDeficit,
+          isLunas: curDeficit === 0 && target > 0
+        };
+      });
+
+  const totalResidents = snapshot ? snapshot.totalResidentsCount : rows.length;
+  const lunasCount = snapshot ? snapshot.lunasCount : rows.filter((row) => row.paid >= row.target && row.target > 0).length;
+  const totalTerkumpul = snapshot ? snapshot.totalJimpitanBulanIni : rows.reduce((acc, row) => acc + row.paid, 0);
+  const totalTarget = snapshot ? snapshot.totalTargetBulanan : rows.reduce((acc, row) => acc + row.target, 0);
+  const totalCurDeficit = snapshot ? snapshot.totalDefisitBulanIni : rows.reduce((acc, row) => acc + row.curDeficit, 0);
+  const totalPrevDeficit = snapshot ? snapshot.totalAkumulasiLalu : rows.reduce((acc, row) => acc + row.prevDeficit, 0);
+  const totalAkumulasiTunggakan = snapshot ? snapshot.totalAkumulasiDefisit : totalCurDeficit + totalPrevDeficit;
+  const prevEndLabel = snapshot?.prevEndDateLabel || 'Bulan Lalu';
 
   // Header Banner
   doc.setFillColor(30, 41, 59); // Slate 800
@@ -425,7 +477,7 @@ export function exportMonthlyJimpitanToPDF(
   doc.setFontSize(9.5);
   doc.setFont('helvetica', 'normal');
   doc.text(`Periode: ${monthTitle} | Target: Rp 15.000 (Harian) / Rp 25.000 (Jimpit Bulanan)`, pageWidth / 2, 17, { align: 'center' });
-  doc.text('Perumahan Griya Sedayu Selaras 1 - Bantul, D.I. Yogyakarta', pageWidth / 2, 22, { align: 'center' });
+  doc.text(`Akumulasi Lalu dihitung s.d ${prevEndLabel} | Perum Griya Sedayu Selaras 1`, pageWidth / 2, 22, { align: 'center' });
 
   // 3 Summary Boxes
   let y = 34;
@@ -437,21 +489,24 @@ export function exportMonthlyJimpitanToPDF(
   doc.rect(14, y, 56, 17, 'D');
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(22, 101, 52);
-  doc.setFontSize(8);
-  doc.text('TOTAL TERKUMPUL', 16, y + 5.5);
-  doc.setFontSize(11);
+  doc.setFontSize(7.5);
+  doc.text(`TERKUMPUL (${monthTitle.toUpperCase()})`, 16, y + 5.5);
+  doc.setFontSize(10.5);
   doc.text(`Rp ${totalTerkumpul.toLocaleString('id-ID')}`, 16, y + 12.5);
 
-  // Box 2: Total Kekurangan
+  // Box 2: Total Akumulasi Tunggakan
   doc.setFillColor(254, 242, 242);
   doc.rect(77, y, 56, 17, 'F');
   doc.setDrawColor(239, 68, 68);
   doc.rect(77, y, 56, 17, 'D');
   doc.setTextColor(153, 27, 27);
-  doc.setFontSize(8);
-  doc.text('TOTAL KEKURANGAN', 79, y + 5.5);
-  doc.setFontSize(11);
-  doc.text(`Rp ${totalKekurangan.toLocaleString('id-ID')}`, 79, y + 12.5);
+  doc.setFontSize(7.5);
+  doc.text('TOTAL AKUMULASI TUNGGAKAN', 79, y + 5.5);
+  doc.setFontSize(10.5);
+  doc.text(`Rp ${totalAkumulasiTunggakan.toLocaleString('id-ID')}`, 79, y + 11.5);
+  doc.setFontSize(6.5);
+  doc.setFont('helvetica', 'normal');
+  doc.text(`Bln Ini: ${totalCurDeficit.toLocaleString('id-ID')} | Lalu: ${totalPrevDeficit.toLocaleString('id-ID')}`, 79, y + 15.2);
 
   // Box 3: Capaian & Status
   doc.setFillColor(239, 246, 255);
@@ -459,9 +514,10 @@ export function exportMonthlyJimpitanToPDF(
   doc.setDrawColor(59, 130, 246);
   doc.rect(140, y, 56, 17, 'D');
   doc.setTextColor(30, 64, 175);
-  doc.setFontSize(8);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
   doc.text('STATUS WARGA LUNAS', 142, y + 5.5);
-  doc.setFontSize(11);
+  doc.setFontSize(10.5);
   const percent = totalTarget > 0 ? Math.round((totalTerkumpul / totalTarget) * 100) : 0;
   doc.text(`${lunasCount} / ${totalResidents} KK (${percent}%)`, 142, y + 12.5);
 
@@ -469,75 +525,73 @@ export function exportMonthlyJimpitanToPDF(
   y = 57;
   doc.setFillColor(241, 245, 249);
   doc.rect(14, y, pageWidth - 28, 7.5, 'F');
-  doc.setFontSize(8.5);
+  doc.setFontSize(7.5);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(51, 65, 85);
 
   doc.text('No', 16, y + 5);
-  doc.text('Rumah', 25, y + 5);
-  doc.text('Nama Kepala Keluarga', 44, y + 5);
-  doc.text('Blok', 105, y + 5);
-  doc.text('Target', 123, y + 5);
-  doc.text('Terbayar', 152, y + 5);
-  doc.text('Kekurangan / Status', 193, y + 5, { align: 'right' });
+  doc.text('Rumah', 24, y + 5);
+  doc.text('Nama Kepala Keluarga', 39, y + 5);
+  doc.text('Target', 92, y + 5);
+  doc.text('Masuk', 113, y + 5);
+  doc.text('Kurang', 134, y + 5);
+  doc.text('Akum. Lalu', 155, y + 5);
+  doc.text('Total Tunggakan', 194, y + 5, { align: 'right' });
 
   y += 9.5;
   doc.setFont('helvetica', 'normal');
 
-  targetList.forEach((r, idx) => {
+  rows.forEach((row, idx) => {
     if (y > 272) {
       doc.addPage();
       y = 18;
-      // Repeat small header
       doc.setFillColor(241, 245, 249);
       doc.rect(14, y, pageWidth - 28, 7, 'F');
-      doc.setFontSize(8);
+      doc.setFontSize(7.5);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(51, 65, 85);
       doc.text('No', 16, y + 4.5);
-      doc.text('Rumah', 25, y + 4.5);
-      doc.text('Nama Kepala Keluarga', 44, y + 4.5);
-      doc.text('Blok', 105, y + 4.5);
-      doc.text('Target', 123, y + 4.5);
-      doc.text('Terbayar', 152, y + 4.5);
-      doc.text('Kekurangan / Status', 193, y + 4.5, { align: 'right' });
+      doc.text('Rumah', 24, y + 4.5);
+      doc.text('Nama Kepala Keluarga', 39, y + 4.5);
+      doc.text('Target', 92, y + 4.5);
+      doc.text('Masuk', 113, y + 4.5);
+      doc.text('Kurang', 134, y + 4.5);
+      doc.text('Akum. Lalu', 155, y + 4.5);
+      doc.text('Total Tunggakan', 194, y + 4.5, { align: 'right' });
       y += 8.5;
       doc.setFont('helvetica', 'normal');
     }
 
-    const resTarget = getResidentJimpitanTarget(r);
-    const paid = r.jimpitanPaidMonth || 0;
-    const deficit = resTarget > 0 ? Math.max(0, resTarget - paid) : 0;
-    const isLunas = deficit === 0;
+    const { resident: r, target: resTarget, paid, curDeficit, prevDeficit, totalDeficit } = row;
 
-    doc.setFontSize(7.5);
+    doc.setFontSize(7.2);
     doc.setTextColor(71, 85, 105);
     doc.text(String(idx + 1), 16, y);
 
     doc.setFont('helvetica', 'bold');
-    doc.text(r.houseNumber, 25, y);
+    doc.text(r.houseNumber, 24, y);
     doc.setFont('helvetica', 'normal');
 
-    const nameText = r.name.length > 25 ? r.name.substring(0, 25) + '...' : r.name;
-    doc.text(nameText, 44, y);
-    doc.text(`Blok ${r.block}`, 105, y);
-    doc.text(`Rp ${resTarget.toLocaleString('id-ID')}`, 123, y);
-    doc.text(`Rp ${paid.toLocaleString('id-ID')}`, 152, y);
+    const nameText = r.name.length > 22 ? r.name.substring(0, 22) + '...' : r.name;
+    doc.text(nameText, 39, y);
+    doc.text(`${resTarget.toLocaleString('id-ID')}`, 92, y);
+    doc.text(`${paid.toLocaleString('id-ID')}`, 113, y);
+    doc.text(`${curDeficit.toLocaleString('id-ID')}`, 134, y);
+    doc.text(`${prevDeficit.toLocaleString('id-ID')}`, 155, y);
 
     doc.setFont('helvetica', 'bold');
     if (resTarget === 0) {
       doc.setTextColor(100, 116, 139);
-      doc.text('NON-WAJIB', 193, y, { align: 'right' });
-    } else if (isLunas) {
+      doc.text('NON-WAJIB', 194, y, { align: 'right' });
+    } else if (totalDeficit === 0) {
       doc.setTextColor(22, 101, 52);
-      doc.text('LUNAS', 193, y, { align: 'right' });
+      doc.text('LUNAS', 194, y, { align: 'right' });
     } else {
       doc.setTextColor(185, 28, 28);
-      doc.text(`Kurang Rp ${deficit.toLocaleString('id-ID')}`, 193, y, { align: 'right' });
+      doc.text(`Rp ${totalDeficit.toLocaleString('id-ID')}`, 194, y, { align: 'right' });
     }
     doc.setFont('helvetica', 'normal');
 
-    // line
     doc.setDrawColor(241, 245, 249);
     doc.line(14, y + 2, pageWidth - 14, y + 2);
 

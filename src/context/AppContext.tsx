@@ -71,6 +71,11 @@ import {
   disableNetwork
 } from 'firebase/firestore';
 import { ConfirmModal } from '../components/ConfirmModal';
+import {
+  getCurrentWibMonthKey,
+  buildReconciledResidentsJimpitan,
+  normalizeHouseKey
+} from '../utils/jimpitan';
 
 // Helper to recursively remove undefined values before writing to Firestore
 function sanitizeForFirestore<T>(obj: T): T {
@@ -1260,6 +1265,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const paymentReceiptsRef = useRef<PaymentReceipt[]>(paymentReceipts);
   const attendanceSessionsRef = useRef<AttendanceSession[]>(attendanceSessions);
   const fasumBookingsRef = useRef<FasumBooking[]>(fasumBookings);
+  const pointLogsRef = useRef<PointLog[]>(pointLogs);
+  const rewardsRef = useRef<LoyaltyReward[]>(rewards);
+
+  const hasLoadedWargaFromCloudRef = useRef<boolean>(false);
+  const hasLoadedJimpitFromCloudRef = useRef<boolean>(false);
+  const hasLoadedTrxFromCloudRef = useRef<boolean>(false);
+  const hasLoadedPointLogsFromCloudRef = useRef<boolean>(false);
+  const hasLoadedAbsensiFromCloudRef = useRef<boolean>(false);
+  const isRunningCloudRepairRef = useRef<boolean>(false);
+  const cloudRolloverDoneForMonthRef = useRef<string | null>(null);
+  const [cloudLoadVersion, setCloudLoadVersion] = useState<number>(0);
 
   useEffect(() => { residentsRef.current = residents; }, [residents]);
   useEffect(() => { jimpitReportsRef.current = jimpitReports; }, [jimpitReports]);
@@ -1267,6 +1283,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => { paymentReceiptsRef.current = paymentReceipts; }, [paymentReceipts]);
   useEffect(() => { attendanceSessionsRef.current = attendanceSessions; }, [attendanceSessions]);
   useEffect(() => { fasumBookingsRef.current = fasumBookings; }, [fasumBookings]);
+  useEffect(() => { pointLogsRef.current = pointLogs; }, [pointLogs]);
+  useEffect(() => { rewardsRef.current = rewards; }, [rewards]);
+
+  const syncCurrentUserFromResidents = (resList: Resident[]) => {
+    const active = currentUserRef.current;
+    if (!active) return;
+    const activeHouseKey = normalizeHouseKey(active.houseNumber);
+    const matched = resList.find(
+      (r) => r.id === active.id || (activeHouseKey && normalizeHouseKey(r.houseNumber) === activeHouseKey)
+    );
+    if (!matched) return;
+    if (
+      matched.points !== active.points ||
+      matched.name !== active.name ||
+      matched.phone !== active.phone ||
+      matched.role !== active.role
+    ) {
+      const updatedUser: User = {
+        ...active,
+        name: matched.name,
+        phone: matched.phone,
+        role: matched.role,
+        points: matched.points || 0
+      };
+      currentUserRef.current = updatedUser;
+      setCurrentUser(updatedUser);
+      try {
+        sessionStorage.setItem('grisspo_user', JSON.stringify(updatedUser));
+      } catch {}
+    }
+  };
 
   const setActiveView = (view: string) => {
     const activeUser = currentUserRef.current;
@@ -1324,6 +1371,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAttendanceSessions((prev) => prev.filter((s) => s.id !== id));
     setMeetingNotes((prev) => prev.filter((m) => m.id !== id));
     setImportantContacts((prev) => prev.filter((c) => c.id !== id));
+    setPointLogs((prev) => prev.filter((p) => p.id !== id));
 
     // Save to Firestore system_deleted_ids so ALL devices receive this deletion in real-time
     if (!isQuotaExhaustedToday()) {
@@ -1374,6 +1422,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setWhatsAppLogs((prev) => prev.filter((w) => !deletedIds.includes(w.id)));
     setAttendanceSessions((prev) => prev.filter((s) => !deletedIds.includes(s.id)));
     setMeetingNotes((prev) => prev.filter((m) => !deletedIds.includes(m.id)));
+    setPointLogs((prev) => prev.filter((p) => !deletedIds.includes(p.id)));
   }, [deletedIds]);
 
   // Non-destructive merge helpers so Firestore listeners NEVER wipe locally saved/unsynced petugas inputs or Nov 11-12 records
@@ -1504,6 +1553,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
+  const mergePointLogsList = (cloudList: PointLog[], localList: PointLog[]): PointLog[] => {
+    const deletedSet = new Set(deletedIdsRef.current);
+    const map = new Map<string, PointLog>();
+    for (const item of cloudList) {
+      if (item && item.id && !deletedSet.has(item.id)) map.set(item.id, item);
+    }
+    for (const localItem of localList) {
+      if (!localItem || !localItem.id || deletedSet.has(localItem.id)) continue;
+      if (unsyncedDocsRef.current[`point_logs:${localItem.id}`] || !map.has(localItem.id)) {
+        map.set(localItem.id, localItem);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+  };
+
   const flushUnsyncedToCloud = async () => {
     if (isQuotaExhaustedToday()) return;
     const entries = Object.values(unsyncedDocsRef.current);
@@ -1532,6 +1596,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           break;
         case 'fasum_bookings':
           payload = fasumBookingsRef.current.find((b) => b.id === entry.id);
+          break;
+        case 'point_logs':
+          payload = pointLogsRef.current.find((p) => p.id === entry.id);
+          break;
+        case 'katalog_benefit':
+          payload = rewardsRef.current.find((r) => r.id === entry.id);
           break;
       }
       if (payload) {
@@ -1601,13 +1671,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   triggerManualSyncImplRef.current = async () => {
     try {
-      const [delSnap, wargaSnap, trxSnap, jimpitSnap, absSnap, receiptSnap] = await Promise.all([
+      const [delSnap, wargaSnap, trxSnap, jimpitSnap, absSnap, receiptSnap, pointLogsSnap] = await Promise.all([
         getDocs(collection(db, 'system_deleted_ids')),
         getDocs(collection(db, 'warga')),
         getDocs(collection(db, 'keuangan_transaksi')),
         getDocs(collection(db, 'jimpitan_records')),
         getDocs(collection(db, 'absensi_records')),
-        getDocs(collection(db, 'pembayaran_kwitansi'))
+        getDocs(collection(db, 'pembayaran_kwitansi')),
+        getDocs(collection(db, 'point_logs'))
       ]);
 
       const cloudDeleted: string[] = [];
@@ -1623,9 +1694,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       wargaSnap.forEach((d) => cloudWarga.push(d.data() as Resident));
       if (cloudWarga.length > 0) {
         const mergedWarga = mergeResidentsList(cloudWarga, residentsRef.current);
+        residentsRef.current = mergedWarga;
         setResidents(mergedWarga);
+        syncCurrentUserFromResidents(mergedWarga);
         localStorage.setItem('grisspo_residents', JSON.stringify(mergedWarga));
       }
+      hasLoadedWargaFromCloudRef.current = true;
 
       const cloudTrx: Transaction[] = [];
       const cloudTrxIds = new Set<string>();
@@ -1642,6 +1716,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       transactionsRef.current = mergedTrx;
       setTransactions(mergedTrx);
       localStorage.setItem('grisspo_transactions', JSON.stringify(mergedTrx));
+      hasLoadedTrxFromCloudRef.current = true;
 
       const cloudJimpit: JimpitDailyReport[] = [];
       const cloudJimpitIds = new Set<string>();
@@ -1658,6 +1733,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       jimpitReportsRef.current = mergedJimpit;
       setJimpitReports(mergedJimpit);
       localStorage.setItem('grisspo_jimpit_reports', JSON.stringify(mergedJimpit));
+      hasLoadedJimpitFromCloudRef.current = true;
 
       const cloudAbs: AttendanceSession[] = [];
       const cloudAbsIds = new Set<string>();
@@ -1667,15 +1743,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       cloudAbsIdsRef.current = cloudAbsIds;
       const mergedAbs = mergeAttendanceList(cloudAbs, attendanceSessionsRef.current);
+      attendanceSessionsRef.current = mergedAbs;
       setAttendanceSessions(mergedAbs);
       localStorage.setItem('grisspo_attendance_sessions', JSON.stringify(mergedAbs));
+      hasLoadedAbsensiFromCloudRef.current = true;
 
       const cloudRec: PaymentReceipt[] = [];
       receiptSnap.forEach((d) => cloudRec.push(d.data() as PaymentReceipt));
       const mergedRec = mergeReceiptsList(cloudRec, paymentReceiptsRef.current);
+      paymentReceiptsRef.current = mergedRec;
       setPaymentReceipts(mergedRec);
       localStorage.setItem('grisspo_payment_receipts', JSON.stringify(mergedRec));
 
+      const cloudPointLogs: PointLog[] = [];
+      pointLogsSnap.forEach((d) => cloudPointLogs.push(d.data() as PointLog));
+      const mergedPointLogs = mergePointLogsList(cloudPointLogs, pointLogsRef.current);
+      pointLogsRef.current = mergedPointLogs;
+      setPointLogs(mergedPointLogs);
+      localStorage.setItem('grisspo_point_logs', JSON.stringify(mergedPointLogs));
+      hasLoadedPointLogsFromCloudRef.current = true;
+
+      setCloudLoadVersion((v) => v + 1);
       await flushUnsyncedToCloud();
       await recoverLocalPetugasReportsToCloud();
       setIsCloudSynced(true);
@@ -1705,6 +1793,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let unsubImportantContacts: (() => void) | undefined;
     let unsubInfoBlasts: (() => void) | undefined;
     let unsubPinPortal: (() => void) | undefined;
+    let unsubPointLogs: (() => void) | undefined;
 
     // Check Cloud Seed Status once so other devices NEVER resurrect deleted documents or burn write quota
     const checkCloudSeedStatus = async () => {
@@ -1811,11 +1900,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }
           });
           const merged = mergeResidentsList(cloudData, residentsRef.current);
+          residentsRef.current = merged;
           setResidents(merged);
+          syncCurrentUserFromResidents(merged);
           localStorage.setItem('grisspo_residents', JSON.stringify(merged));
           setIsCloudSynced(true);
           setLastSyncedAt(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
         }
+        hasLoadedWargaFromCloudRef.current = true;
+        setCloudLoadVersion((v) => v + 1);
       }, (err) => {
         console.warn('Firestore warga listener error:', err.message);
       });
@@ -1842,6 +1935,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setTransactions(merged);
         localStorage.setItem('grisspo_transactions', JSON.stringify(merged));
         setLastSyncedAt(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+        hasLoadedTrxFromCloudRef.current = true;
+        setCloudLoadVersion((v) => v + 1);
         recoverLocalPetugasReportsToCloud().catch(() => {});
       }, (err) => {
         console.warn('Firestore transaksi listener error:', err.message);
@@ -1869,6 +1964,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setJimpitReports(merged);
         localStorage.setItem('grisspo_jimpit_reports', JSON.stringify(merged));
         setLastSyncedAt(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+        hasLoadedJimpitFromCloudRef.current = true;
+        setCloudLoadVersion((v) => v + 1);
         flushUnsyncedToCloud().catch(() => {});
         recoverLocalPetugasReportsToCloud().catch(() => {});
       }, (err) => {
@@ -1967,6 +2064,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAttendanceSessions(merged);
         localStorage.setItem('grisspo_attendance_sessions', JSON.stringify(merged));
         setLastSyncedAt(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+        hasLoadedAbsensiFromCloudRef.current = true;
+        setCloudLoadVersion((v) => v + 1);
         recoverLocalPetugasReportsToCloud().catch(() => {});
       }, (err) => {
         console.warn('Firestore absensi listener error:', err.message);
@@ -2156,6 +2255,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }, (err) => {
         console.warn('Firestore pin_portal listener notice:', err.message);
       });
+
+      // 18. GRISS-Poin Logs Real-Time Listener
+      unsubPointLogs = onSnapshot(collection(db, 'point_logs'), (snapshot) => {
+        const cloudLogs: PointLog[] = [];
+        snapshot.forEach((d) => {
+          if (!deletedIdsRef.current.includes(d.id)) {
+            cloudLogs.push(d.data() as PointLog);
+          }
+        });
+        const merged = mergePointLogsList(cloudLogs, pointLogsRef.current);
+        pointLogsRef.current = merged;
+        setPointLogs(merged);
+        localStorage.setItem('grisspo_point_logs', JSON.stringify(merged));
+        hasLoadedPointLogsFromCloudRef.current = true;
+        setCloudLoadVersion((v) => v + 1);
+      }, (err) => {
+        console.warn('Firestore point_logs listener notice:', err.message);
+      });
     } catch (e) {
       console.warn('Firebase Firestore initialization notice:', e);
     }
@@ -2179,6 +2296,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubImportantContacts?.();
       unsubInfoBlasts?.();
       unsubPinPortal?.();
+      unsubPointLogs?.();
     };
   }, []);
 
@@ -2270,44 +2388,317 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [transactions]);
 
-  // Automatic monthly Jimpitan rollover (Every 1st of the month: reset current month jimpitan paid and accumulate deficit to previousMonthsJimpitanDeficit)
-  const hasJimpitanRolloverCheckedRef = useRef<boolean>(false);
+  // Cloud-coordinated Monthly Jimpitan Rollover, Akumulasi Lalu Reconciliation & GRISS-Poin Recovery
   useEffect(() => {
-    if (hasJimpitanRolloverCheckedRef.current || residents.length === 0) return;
-    hasJimpitanRolloverCheckedRef.current = true;
+    if (cloudLoadVersion === 0 || residentsRef.current.length === 0) return;
+    if (
+      !hasLoadedWargaFromCloudRef.current ||
+      !hasLoadedJimpitFromCloudRef.current ||
+      !hasLoadedTrxFromCloudRef.current ||
+      !hasLoadedPointLogsFromCloudRef.current ||
+      !hasLoadedAbsensiFromCloudRef.current
+    ) {
+      return;
+    }
 
-    const nowWib = new Date(Date.now() + 7 * 60 * 60 * 1000 + new Date().getTimezoneOffset() * 60 * 1000);
-    const currYear = nowWib.getFullYear();
-    const currMonth = nowWib.getMonth() + 1;
-    const currMonthKey = `${currYear}-${String(currMonth).padStart(2, '0')}`;
+    const currMonthKey = getCurrentWibMonthKey();
+    if (cloudRolloverDoneForMonthRef.current === currMonthKey || isRunningCloudRepairRef.current) {
+      return;
+    }
 
-    try {
-      const lastRolloverMonth = localStorage.getItem('grisspo_last_jimpit_rollover_month');
-      if (lastRolloverMonth !== currMonthKey) {
-        // Roll over previous month deficit and reset jimpitanPaidMonth for the new month
-        const updatedResidents = residents.map((r) => {
-          const target = getResidentJimpitanTarget(r);
-          const paid = r.jimpitanPaidMonth || 0;
-          const currentDeficit = target > 0 ? Math.max(0, target - paid) : 0;
-          const prevDeficit = r.previousMonthsJimpitanDeficit || 0;
-          const totalAccumulatedDeficit = prevDeficit + currentDeficit;
+    isRunningCloudRepairRef.current = true;
 
-          return {
-            ...r,
-            jimpitanPaidMonth: 0,
-            previousMonthsJimpitanDeficit: totalAccumulatedDeficit
+    const runCloudCoordinatedRolloverAndRecovery = async () => {
+      try {
+        const rolloverRef = doc(db, 'system_settings', 'jimpitan_rollover');
+        let rolloverData: any = null;
+        try {
+          const snap = await getDoc(rolloverRef);
+          if (snap.exists()) rolloverData = snap.data();
+        } catch {
+          // Offline or permission fallback: rely on local flag safely without multi-rollover
+          const localV2 = localStorage.getItem('grisspo_jimpit_ledger_v2_month');
+          rolloverData = localV2 === currMonthKey
+            ? { ledgerVersion: 2, lastRolloverMonth: currMonthKey, pointsRecoveredV1: true }
+            : null;
+        }
+
+        const needsLedgerRepair =
+          !rolloverData ||
+          rolloverData.ledgerVersion !== 2 ||
+          rolloverData.lastRolloverMonth !== currMonthKey;
+        const needsPointsRecovery = !rolloverData || !rolloverData.pointsRecoveredV1;
+
+        let workingResidents = [...residentsRef.current];
+        const modifiedResidentsMap = new Map<string, Resident>();
+
+        // 1. Recover GRISS-Poin from cloud point_logs, attendance, jimpit_records, & receipts (one-time v1 recovery)
+        if (needsPointsRecovery) {
+          const curLogs = [...pointLogsRef.current];
+          const deletedSet = new Set(deletedIdsRef.current);
+          const backfilledLogs: PointLog[] = [];
+          const existingLogIds = new Set(curLogs.map((l) => l.id));
+
+          const logBelongsToResident = (log: PointLog, res: Resident) => {
+            if (log.userId && log.userId === res.id) return true;
+            const resHouse = normalizeHouseKey(res.houseNumber);
+            if (resHouse && normalizeHouseKey(log.houseNumber) === resHouse) return true;
+            const resNameClean = normalizeCleanName(res.name);
+            const logNameClean = normalizeCleanName(log.userName);
+            return Boolean(resNameClean && logNameClean && resNameClean === logNameClean);
           };
+
+          const totalsByResId = new Map<string, number>();
+          workingResidents.forEach((res) => {
+            const sumLogs = curLogs
+              .filter((l) => logBelongsToResident(l, res))
+              .reduce((acc, l) => acc + (Number(l.pointsChange) || 0), 0);
+            totalsByResId.set(res.id, sumLogs);
+          });
+
+          // Attendance sessions (+25 ronda/rapat, +40 kerjabakti)
+          for (const sess of attendanceSessionsRef.current) {
+            if (!sess || !sess.pointsAwarded || deletedSet.has(sess.id)) continue;
+            const pts = sess.type === 'kerjabakti' ? 40 : 25;
+            const typeWord = sess.type === 'kerjabakti' ? 'kerja bakti' : sess.type === 'rapat' ? 'rapat' : 'ronda';
+            const actLabel =
+              sess.type === 'kerjabakti'
+                ? 'Hadir Kerja Bakti Lingkungan Warga'
+                : sess.type === 'rapat'
+                ? 'Hadir Rapat Rutin Bulanan Paguyuban'
+                : 'Hadir Ronda & Jimpitan Malam';
+
+            for (const att of sess.attendees || []) {
+              if (!att.isPresent) continue;
+              const targetRes =
+                workingResidents.find(
+                  (r) =>
+                    r.id === att.residentId ||
+                    (att.residentHouse && normalizeHouseKey(r.houseNumber) === normalizeHouseKey(att.residentHouse))
+                ) || findResidentByMemberName(att.residentName, workingResidents);
+              if (!targetRes) continue;
+
+              const recId = `pl-rec-${sess.id}-${normalizeHouseKey(targetRes.houseNumber)}`;
+              if (deletedSet.has(recId) || existingLogIds.has(recId)) continue;
+
+              const hasMatchingLog = curLogs.some((l) => {
+                if (!logBelongsToResident(l, targetRes)) return false;
+                const reasonL = (l.reason || '').toLowerCase();
+                return (
+                  (sess.date && reasonL.includes(sess.date) && reasonL.includes(typeWord)) ||
+                  reasonL.includes(sess.id)
+                );
+              });
+
+              if (!hasMatchingLog) {
+                const newLog: PointLog = {
+                  id: recId,
+                  userId: targetRes.id,
+                  houseNumber: targetRes.houseNumber,
+                  userName: targetRes.name,
+                  pointsChange: pts,
+                  reason: `${actLabel} (${sess.date})`,
+                  timestamp: `${sess.date || '2026-11-30'} 23:00`
+                };
+                backfilledLogs.push(newLog);
+                existingLogIds.add(recId);
+                totalsByResId.set(targetRes.id, (totalsByResId.get(targetRes.id) || 0) + pts);
+              }
+            }
+          }
+
+          // Jimpitan reports (+10 harian, +15 pelunasan)
+          for (const rep of jimpitReportsRef.current) {
+            if (!rep || deletedSet.has(rep.id) || LEGACY_FAKE_SEED_IDS.has(rep.id)) continue;
+            const isPelunasan = rep.reportType === 'pelunasan' || rep.id.startsWith('jimpit-pay-');
+            const pts = isPelunasan ? 15 : 10;
+
+            for (const entry of rep.entries || []) {
+              if ((Number(entry.nominal) || 0) <= 0) continue;
+              const targetRes = workingResidents.find(
+                (r) => normalizeHouseKey(r.houseNumber) === normalizeHouseKey(entry.houseNumber)
+              );
+              if (!targetRes) continue;
+
+              const recId = `pl-rec-${rep.id}-${normalizeHouseKey(targetRes.houseNumber)}`;
+              if (deletedSet.has(recId) || existingLogIds.has(recId)) continue;
+
+              const hasMatchingLog = curLogs.some((l) => {
+                if (!logBelongsToResident(l, targetRes)) return false;
+                const reasonL = (l.reason || '').toLowerCase();
+                const tsMatch = rep.date && (l.timestamp || '').startsWith(rep.date);
+                if (isPelunasan) {
+                  return reasonL.includes('pelunasan') && reasonL.includes('jimpit') && (tsMatch || reasonL.includes(rep.date || ''));
+                }
+                return reasonL.includes('jimpit') && !reasonL.includes('pelunasan') && (reasonL.includes(rep.date || '') || tsMatch);
+              });
+
+              if (!hasMatchingLog) {
+                const newLog: PointLog = {
+                  id: recId,
+                  userId: targetRes.id,
+                  houseNumber: targetRes.houseNumber,
+                  userName: targetRes.name,
+                  pointsChange: pts,
+                  reason: isPelunasan
+                    ? `Pelunasan kekurangan jimpitan (${rep.date})`
+                    : `Partisipasi Jimpitan Malam (${rep.day}, ${rep.date})`,
+                  timestamp: `${rep.date || '2026-11-30'} 22:00`
+                };
+                backfilledLogs.push(newLog);
+                existingLogIds.add(recId);
+                totalsByResId.set(targetRes.id, (totalsByResId.get(targetRes.id) || 0) + pts);
+              }
+            }
+          }
+
+          // Verified iuran / sumbangan receipts
+          for (const rec of paymentReceiptsRef.current) {
+            if (!rec || deletedSet.has(rec.id)) continue;
+            const targetRes = findResidentForPayment(workingResidents, {
+              residentId: rec.residentId,
+              houseNumber: rec.residentHouse,
+              description: rec.notes
+            });
+            if (!targetRes) continue;
+            const amt = Number(rec.amount) || 0;
+            if (amt <= 0) continue;
+
+            let pts = 0;
+            if (
+              isIuranPaymentRecord({
+                type: 'pemasukan',
+                paymentType: rec.paymentType,
+                paymentTypeName: rec.paymentTypeName,
+                notes: rec.notes
+              })
+            ) {
+              pts = 10;
+            } else if (rec.paymentType === 'sumbangan_sukarela') {
+              pts = amt >= 100000 ? 50 : 20;
+            }
+            if (pts <= 0) continue;
+
+            const recId = `pl-rec-${rec.id}-${normalizeHouseKey(targetRes.houseNumber)}`;
+            if (deletedSet.has(recId) || existingLogIds.has(recId)) continue;
+
+            const hasMatchingLog = curLogs.some((l) => {
+              if (!logBelongsToResident(l, targetRes)) return false;
+              const reasonL = (l.reason || '').toLowerCase();
+              const tsMatch = rec.date && (l.timestamp || '').startsWith(rec.date);
+              return (
+                reasonL.includes('iuran') ||
+                reasonL.includes('sumbangan') ||
+                reasonL.includes((rec.receiptNumber || '').toLowerCase())
+              ) && (tsMatch || reasonL.includes(rec.date || ''));
+            });
+
+            if (!hasMatchingLog) {
+              const newLog: PointLog = {
+                id: recId,
+                userId: targetRes.id,
+                houseNumber: targetRes.houseNumber,
+                userName: targetRes.name,
+                pointsChange: pts,
+                reason: `${rec.paymentTypeName || 'Pembayaran Kas'} (${rec.date})`,
+                timestamp: `${rec.date || '2026-11-30'} 12:00`
+              };
+              backfilledLogs.push(newLog);
+              existingLogIds.add(recId);
+              totalsByResId.set(targetRes.id, (totalsByResId.get(targetRes.id) || 0) + pts);
+            }
+          }
+
+          if (backfilledLogs.length > 0) {
+            const nextLogs = mergePointLogsList(backfilledLogs, pointLogsRef.current);
+            pointLogsRef.current = nextLogs;
+            setPointLogs(nextLogs);
+            localStorage.setItem('grisspo_point_logs', JSON.stringify(nextLogs));
+            for (const bLog of backfilledLogs) {
+              if (isQuotaExhaustedToday()) break;
+              await safeCloudWrite('point_logs', bLog.id, bLog);
+            }
+          }
+
+          workingResidents = workingResidents.map((res) => {
+            const recTotal = Math.max(0, totalsByResId.get(res.id) || 0);
+            const finalPts = Math.max(res.points || 0, recTotal);
+            if (finalPts !== (res.points || 0)) {
+              const upd = { ...res, points: finalPts };
+              modifiedResidentsMap.set(upd.id, upd);
+              return upd;
+            }
+            return res;
+          });
+        }
+
+        // 2. Reconcile Akumulasi Lalu (previousMonthsJimpitanDeficit <= Nov 30) & December jimpitanPaidMonth
+        const jimpitReconcile = buildReconciledResidentsJimpitan(
+          workingResidents,
+          jimpitReportsRef.current,
+          transactionsRef.current,
+          currMonthKey,
+          { rebuildPrevDeficitFromLedger: needsLedgerRepair }
+        );
+
+        if (jimpitReconcile.changed) {
+          workingResidents = jimpitReconcile.updatedResidents;
+          jimpitReconcile.modified.forEach((m) => modifiedResidentsMap.set(m.id, m));
+        }
+
+        // Mark all jimpitan transactions already accounted for in ledger to prevent double-apply
+        transactionsRef.current.forEach((trx) => {
+          if (
+            isIndividualJimpitanPaymentRecord({
+              type: trx.type,
+              category: trx.category,
+              description: trx.description
+            })
+          ) {
+            const matched = findResidentForPayment(workingResidents, {
+              houseNumber: trx.sourceHouse,
+              description: trx.description
+            });
+            if (matched) {
+              reconciledPaymentKeysRef.current.add(`${matched.id}:${trx.id}`);
+            }
+          }
         });
 
-        setResidents(updatedResidents);
-        localStorage.setItem('grisspo_residents', JSON.stringify(updatedResidents));
+        if (modifiedResidentsMap.size > 0) {
+          residentsRef.current = workingResidents;
+          setResidents(workingResidents);
+          syncCurrentUserFromResidents(workingResidents);
+          localStorage.setItem('grisspo_residents', JSON.stringify(workingResidents));
+          for (const modRes of modifiedResidentsMap.values()) {
+            if (isQuotaExhaustedToday()) break;
+            await safeCloudWrite('warga', modRes.id, modRes);
+          }
+        }
+
         localStorage.setItem('grisspo_last_jimpit_rollover_month', currMonthKey);
-        updatedResidents.forEach((res) => {
-          safeCloudWrite('warga', res.id, res).catch(() => {});
-        });
+        localStorage.setItem('grisspo_jimpit_ledger_v2_month', currMonthKey);
+        cloudRolloverDoneForMonthRef.current = currMonthKey;
+
+        if (!isQuotaExhaustedToday()) {
+          await setDoc(
+            rolloverRef,
+            sanitizeForFirestore({
+              ledgerVersion: 2,
+              lastRolloverMonth: currMonthKey,
+              pointsRecoveredV1: true,
+              updatedAt: new Date().toISOString()
+            }),
+            { merge: true }
+          ).catch((e) => handleFirestoreWriteFailure(e, 'jimpitan_rollover status save'));
+        }
+      } finally {
+        isRunningCloudRepairRef.current = false;
       }
-    } catch {}
-  }, [residents]);
+    };
+
+    runCloudCoordinatedRolloverAndRecovery();
+  }, [cloudLoadVersion, residents.length, jimpitReports.length]);
 
   useEffect(() => {
     localStorage.setItem('grisspo_forum_posts', JSON.stringify(forumPosts));
@@ -2346,7 +2737,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   })());
 
   useEffect(() => {
-    if (residents.length === 0 || reconciledTransactions.length === 0) return;
+    if (
+      residents.length === 0 ||
+      reconciledTransactions.length === 0 ||
+      !cloudRolloverDoneForMonthRef.current
+    ) {
+      return;
+    }
 
     let anyUpdated = false;
     const updatedResidentsMap = new Map<string, Resident>();
@@ -2554,8 +2951,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       extractedHouse = cleanUser;
     }
 
-    // Find resident matching extracted house
-    const resident = residents.find(
+    // Find resident matching extracted house (always read latest cloud-synced list)
+    const resident = residentsRef.current.find(
       (r) =>
         r.houseNumber.replace(/\s+/g, '').toUpperCase() === extractedHouse.replace(/\s+/g, '').toUpperCase() ||
         r.name.toUpperCase().includes(cleanUser)
@@ -2623,7 +3020,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: false, message: 'Password wajib dimasukkan untuk otorisasi hak akses!' };
     }
 
-    const resident = residents.find(
+    const resident = residentsRef.current.find(
       (r) => r.houseNumber.replace(/\s+/g, '').toUpperCase() === targetHouseNumber.replace(/\s+/g, '').toUpperCase()
     );
 
@@ -2670,54 +3067,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveViewRaw('jimpitan');
   };
 
-  // Feature: Edit Profile for all roles with Firestore sync
+  // Feature: Edit Profile for all roles with Firestore sync (Real-Time)
   const updateResidentProfile = async (updates: {
     name: string;
     phone: string;
     familyMembers?: number;
     password?: string;
   }) => {
-    if (!currentUser) return;
+    const active = currentUserRef.current;
+    if (!active) return;
     const cleanName = updates.name.trim().toUpperCase();
     const cleanPhone = updates.phone.trim();
+    const cleanNewPassword = updates.password?.trim();
 
     const updatedUser: User = {
-      ...currentUser,
+      ...active,
       name: cleanName,
       phone: cleanPhone
     };
+    currentUserRef.current = updatedUser;
     setCurrentUser(updatedUser);
     sessionStorage.setItem('grisspo_user', JSON.stringify(updatedUser));
 
-    const updatedResidents = residents.map((r) => {
+    const updatedResidents = residentsRef.current.map((r) => {
       if (
-        r.id === currentUser.id ||
-        r.houseNumber.replace(/\s+/g, '').toUpperCase() === currentUser.houseNumber.replace(/\s+/g, '').toUpperCase()
+        r.id === active.id ||
+        normalizeHouseKey(r.houseNumber) === normalizeHouseKey(active.houseNumber)
       ) {
         return {
           ...r,
           name: cleanName,
           phone: cleanPhone,
           familyMembers: updates.familyMembers !== undefined ? updates.familyMembers : r.familyMembers,
-          password: updates.password ? updates.password : r.password
+          password: cleanNewPassword && cleanNewPassword !== '' ? cleanNewPassword : r.password
         };
       }
       return r;
     });
+    residentsRef.current = updatedResidents;
     setResidents(updatedResidents);
     localStorage.setItem('grisspo_residents', JSON.stringify(updatedResidents));
 
-    try {
-      const resDoc = updatedResidents.find(
-        (r) =>
-          r.id === currentUser.id ||
-          r.houseNumber.replace(/\s+/g, '').toUpperCase() === currentUser.houseNumber.replace(/\s+/g, '').toUpperCase()
-      );
-      if (resDoc) {
-        await setDoc(doc(db, 'warga', resDoc.id), resDoc);
-      }
-    } catch (err) {
-      console.warn('Firestore updateResidentProfile sync error:', err);
+    const resDoc = updatedResidents.find(
+      (r) =>
+        r.id === active.id ||
+        normalizeHouseKey(r.houseNumber) === normalizeHouseKey(active.houseNumber)
+    );
+    if (resDoc) {
+      await safeCloudWrite('warga', resDoc.id, sanitizeForFirestore(resDoc));
     }
   };
 
@@ -2897,7 +3294,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         break;
       }
       case 'warga': {
-        const resetRes = residents.map((r) => ({
+        const resetRes = residentsRef.current.map((r) => ({
           ...r,
           iuranUnpaidMonths: 0,
           unpaidMonthNames: [],
@@ -2907,22 +3304,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           appliedIuranCredits: {},
           appliedJimpitanCredits: {}
         }));
+        residentsRef.current = resetRes;
         setResidents(resetRes);
         localStorage.setItem('grisspo_residents', JSON.stringify(resetRes));
         resetRes.forEach((r) => {
-          setDoc(doc(db, 'warga', r.id), r).catch(() => {});
+          safeCloudWrite('warga', r.id, r).catch(() => {});
         });
         break;
       }
       case 'poin': {
-        pointLogs.forEach((p) => idsToMark.push(p.id));
+        pointLogsRef.current.forEach((p) => idsToMark.push(p.id));
+        pointLogsRef.current = [];
         setPointLogs([]);
         localStorage.setItem('grisspo_point_logs', JSON.stringify([]));
-        const resetRes = residents.map((r) => ({ ...r, points: 0 }));
+        const resetRes = residentsRef.current.map((r) => ({ ...r, points: 0 }));
+        residentsRef.current = resetRes;
         setResidents(resetRes);
         localStorage.setItem('grisspo_residents', JSON.stringify(resetRes));
         resetRes.forEach((r) => {
-          setDoc(doc(db, 'warga', r.id), r).catch(() => {});
+          safeCloudWrite('warga', r.id, r).catch(() => {});
         });
         if (currentUser) {
           setCurrentUser((prev) => (prev ? { ...prev, points: 0 } : null));
@@ -2983,19 +3383,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         message: 'Akses Ditolak: Hanya Superadmin dan Sekretaris yang memiliki hak akses mengubah checklist berkas kependudukan!'
       };
     }
-    const target = residents.find((r) => r.id === residentId);
+    const target = residentsRef.current.find((r) => r.id === residentId);
     if (!target) {
       return { success: false, message: 'Data warga tidak ditemukan!' };
     }
     const updated: Resident = { ...target, berkasKependudukan: status };
-    const nextResidents = residents.map((r) => (r.id === residentId ? updated : r));
+    const nextResidents = residentsRef.current.map((r) => (r.id === residentId ? updated : r));
+    residentsRef.current = nextResidents;
     setResidents(nextResidents);
     localStorage.setItem('grisspo_residents', JSON.stringify(nextResidents));
-    try {
-      await setDoc(doc(db, 'warga', residentId), updated);
-    } catch (err) {
-      console.warn('Firestore toggleBerkasKependudukan error:', err);
-    }
+    await safeCloudWrite('warga', residentId, updated);
     return {
       success: true,
       message: `Status berkas kependudukan ${target.name} (${target.houseNumber}) berhasil diubah: ${
@@ -3010,7 +3407,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     await markAsDeleted(id, 'warga');
-    const updated = residents.filter((r) => r.id !== id);
+    const updated = residentsRef.current.filter((r) => r.id !== id);
+    residentsRef.current = updated;
     setResidents(updated);
     localStorage.setItem('grisspo_residents', JSON.stringify(updated));
     try {
@@ -3021,17 +3419,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addResident = async (resData: Omit<Resident, 'id' | 'no'>) => {
-    const newRes: Resident = {
+    const newRes: Resident = sanitizeForFirestore({
       ...resData,
       id: `w-${Date.now()}`,
-      no: residents.length + 1
-    };
-    setResidents((prev) => [...prev, newRes]);
-    try {
-      await setDoc(doc(db, 'warga', newRes.id), newRes);
-    } catch (err) {
-      console.warn('Firestore add warga sync notice:', err);
-    }
+      no: residentsRef.current.length + 1
+    });
+    const next = [...residentsRef.current, newRes];
+    residentsRef.current = next;
+    setResidents(next);
+    localStorage.setItem('grisspo_residents', JSON.stringify(next));
+    await safeCloudWrite('warga', newRes.id, newRes);
   };
 
   // Inventory actions with Firestore sync
@@ -3118,27 +3515,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setJimpitReports(nextReports);
     localStorage.setItem('grisspo_jimpit_reports', JSON.stringify(nextReports));
 
-    // Update residents and queue/save to Firestore safely
+    // Update residents and queue/save to Firestore safely (+ sync GRISS-Poin logs)
     const updatedRes = [...residentsRef.current];
     const modifiedResidents: Resident[] = [];
+    const createdPointLogs: PointLog[] = [];
+    const activeCurrMonthKey = getCurrentWibMonthKey();
+    const isActiveCurrMonth = !reportData.date || reportData.date.slice(0, 7) === activeCurrMonthKey;
+
     reportData.entries.forEach((entry) => {
-      const idx = updatedRes.findIndex((r) => r.houseNumber === entry.houseNumber);
+      const entryHouseKey = normalizeHouseKey(entry.houseNumber);
+      const idx = updatedRes.findIndex((r) => normalizeHouseKey(r.houseNumber) === entryHouseKey);
       if (idx !== -1) {
-        const curPaid = updatedRes[idx].jimpitanPaidMonth || 0;
+        const res = updatedRes[idx];
+        const curPaid = res.jimpitanPaidMonth || 0;
+        const addedPts = (Number(entry.nominal) || 0) > 0 ? 10 : 0;
+        const nextPoints = (res.points || 0) + addedPts;
         updatedRes[idx] = {
-          ...updatedRes[idx],
-          jimpitanPaidMonth: curPaid + entry.nominal,
-          points: (updatedRes[idx].points || 0) + 10
+          ...res,
+          jimpitanPaidMonth: isActiveCurrMonth ? curPaid + entry.nominal : curPaid,
+          points: nextPoints
         };
         modifiedResidents.push(updatedRes[idx]);
+
+        if (addedPts > 0) {
+          const log: PointLog = {
+            id: `pl-${newReport.id}-${entryHouseKey}`,
+            userId: res.id,
+            houseNumber: res.houseNumber,
+            userName: res.name,
+            pointsChange: addedPts,
+            reason: `Partisipasi Jimpitan Malam (${reportData.day}, ${reportData.date})`,
+            timestamp: new Date().toISOString().slice(0, 16).replace('T', ' ')
+          };
+          createdPointLogs.push(log);
+        }
       }
     });
     residentsRef.current = updatedRes;
     setResidents(updatedRes);
+    syncCurrentUserFromResidents(updatedRes);
     localStorage.setItem('grisspo_residents', JSON.stringify(updatedRes));
 
     for (const modRes of modifiedResidents) {
       safeCloudWrite('warga', modRes.id, modRes).catch(() => {});
+    }
+    if (createdPointLogs.length > 0) {
+      const nextLogs = mergePointLogsList(createdPointLogs, pointLogsRef.current);
+      pointLogsRef.current = nextLogs;
+      setPointLogs(nextLogs);
+      localStorage.setItem('grisspo_point_logs', JSON.stringify(nextLogs));
+      for (const pl of createdPointLogs) {
+        safeCloudWrite('point_logs', pl.id, pl).catch(() => {});
+      }
     }
 
     // Save jimpitan report safely (marks unsynced if quota exhausted so onSnapshot never wipes it)
@@ -3195,11 +3623,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await markAsDeleted(id, 'jimpitan_records');
 
     if (reportToDelete) {
-      // Revert resident paid amounts
+      const isPelunasan = reportToDelete.reportType === 'pelunasan' || reportToDelete.id.startsWith('jimpit-pay-');
+      const linkedTrxId = reportToDelete.transactionId || `trx-${reportToDelete.id}`;
+      const activeCurrMonthKey = getCurrentWibMonthKey();
+      const isReportInActiveMonth = !reportToDelete.date || reportToDelete.date.slice(0, 7) === activeCurrMonthKey;
+
+      // Revert resident paid amounts accurately (restoring previousMonthsJimpitanDeficit for pelunasan)
       const updatedResList = residentsRef.current.map((res) => {
-        const entry = reportToDelete.entries.find((e) => e.houseNumber === res.houseNumber);
-        if (entry) {
-          const newPaid = Math.max(0, (res.jimpitanPaidMonth || 0) - entry.nominal);
+        if (isPelunasan && res.appliedJimpitanCredits && res.appliedJimpitanCredits[linkedTrxId]) {
+          const { updatedResident, changed } = revertJimpitanPaymentFromResident(res, linkedTrxId);
+          if (changed) {
+            safeCloudWrite('warga', updatedResident.id, updatedResident).catch(() => {});
+            return updatedResident;
+          }
+          return res;
+        }
+        const resHouseKey = normalizeHouseKey(res.houseNumber);
+        const entry = (reportToDelete.entries || []).find(
+          (e) => normalizeHouseKey(e.houseNumber) === resHouseKey
+        );
+        if (entry && isReportInActiveMonth) {
+          const newPaid = Math.max(0, (res.jimpitanPaidMonth || 0) - (Number(entry.nominal) || 0));
           const updated = { ...res, jimpitanPaidMonth: newPaid };
           safeCloudWrite('warga', res.id, updated).catch(() => {});
           return updated;
@@ -3211,7 +3655,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.setItem('grisspo_residents', JSON.stringify(updatedResList));
 
       // Remove linked transaction in keuangan_transaksi if present
-      const linkedTrxId = reportToDelete.transactionId || `trx-${reportToDelete.id}`;
       await markAsDeleted(linkedTrxId, 'keuangan_transaksi');
       const updatedTrx = transactionsRef.current.filter((t) => t.id !== linkedTrxId);
       transactionsRef.current = updatedTrx;
@@ -3328,7 +3771,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...resident,
       previousMonthsJimpitanDeficit: prevDeficit,
       jimpitanPaidMonth: curPaid,
-      points: (resident.points || 0) + 15,
       appliedJimpitanCredits: {
         ...(resident.appliedJimpitanCredits || {}),
         [newTrxId]: { paidAdded: remaining, prevDeducted: deductPrev }
@@ -4076,78 +4518,99 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Loyalty rewards actions
+  // Loyalty rewards actions (strictly targeted to the specified resident & synced real-time to Firebase)
   const awardPoints = (userId: string, points: number, reason: string) => {
-    setResidents((prev) =>
-      prev.map((r) => {
-        if (r.id === userId || (currentUser && r.houseNumber === currentUser.houseNumber)) {
-          const updated = { ...r, points: (r.points || 0) + points };
-          setDoc(doc(db, 'warga', r.id), updated).catch(() => {});
-          return updated;
-        }
-        return r;
-      })
+    const cleanTargetKey = normalizeHouseKey(userId);
+    const targetRes = residentsRef.current.find(
+      (r) =>
+        r.id === userId ||
+        (cleanTargetKey && normalizeHouseKey(r.houseNumber) === cleanTargetKey) ||
+        r.name.trim().toLowerCase() === userId.trim().toLowerCase()
     );
 
-    if (currentUser && (currentUser.id === userId || currentUser.houseNumber)) {
-      setCurrentUser((prev) => (prev ? { ...prev, points: (prev.points || 0) + points } : null));
+    if (targetRes) {
+      const nextPoints = Math.max(0, (targetRes.points || 0) + points);
+      const updatedTarget: Resident = { ...targetRes, points: nextPoints };
+      const nextList = residentsRef.current.map((r) => (r.id === targetRes.id ? updatedTarget : r));
+      residentsRef.current = nextList;
+      setResidents(nextList);
+      localStorage.setItem('grisspo_residents', JSON.stringify(nextList));
+      syncCurrentUserFromResidents(nextList);
+      safeCloudWrite('warga', targetRes.id, updatedTarget).catch(() => {});
     }
 
     const log: PointLog = {
-      id: `pl-${Date.now()}`,
-      userId,
-      houseNumber: currentUser?.houseNumber || '',
-      userName: currentUser?.name || 'Warga GSS',
+      id: `pl-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      userId: targetRes?.id || userId,
+      houseNumber: targetRes?.houseNumber || '',
+      userName: targetRes?.name || 'Warga GSS',
       pointsChange: points,
       reason,
       timestamp: new Date().toISOString().slice(0, 16).replace('T', ' ')
     };
-    setPointLogs((prev) => [log, ...prev]);
+    const nextLogs = [log, ...pointLogsRef.current];
+    pointLogsRef.current = nextLogs;
+    setPointLogs(nextLogs);
+    localStorage.setItem('grisspo_point_logs', JSON.stringify(nextLogs));
+    safeCloudWrite('point_logs', log.id, log).catch(() => {});
   };
 
   const redeemReward = (rewardId: string): { success: boolean; message: string } => {
-    const reward = rewards.find((r) => r.id === rewardId);
+    const reward = rewardsRef.current.find((r) => r.id === rewardId);
     if (!reward) return { success: false, message: 'Hadiah tidak ditemukan' };
-    if (!currentUser) {
+    const active = currentUserRef.current;
+    if (!active) {
       return { success: false, message: 'Silakan login terlebih dahulu untuk menukarkan poin!' };
     }
-    if (currentUser.points < reward.pointsCost) {
+    const targetRes = residentsRef.current.find(
+      (r) => r.id === active.id || normalizeHouseKey(r.houseNumber) === normalizeHouseKey(active.houseNumber)
+    );
+    const availablePoints = targetRes ? (targetRes.points || 0) : (active.points || 0);
+    if (availablePoints < reward.pointsCost) {
       return {
         success: false,
-        message: `Poin tidak mencukupi! Anda memiliki ${currentUser.points} poin, dibutuhkan ${reward.pointsCost} poin.`
+        message: `Poin tidak mencukupi! Anda memiliki ${availablePoints} poin, dibutuhkan ${reward.pointsCost} poin.`
       };
     }
     if (reward.stock <= 0) {
       return { success: false, message: 'Stok benefit ini sedang habis.' };
     }
 
-    const remaining = currentUser.points - reward.pointsCost;
-    setCurrentUser((prev) => (prev ? { ...prev, points: remaining } : null));
-    setResidents((prev) =>
-      prev.map((r) => {
-        if (r.id === currentUser.id) {
-          const updated = { ...r, points: remaining };
-          setDoc(doc(db, 'warga', r.id), updated).catch(() => {});
-          return updated;
-        }
-        return r;
-      })
-    );
+    const remaining = availablePoints - reward.pointsCost;
+    const updatedResList = residentsRef.current.map((r) => {
+      if (targetRes ? r.id === targetRes.id : r.id === active.id) {
+        const updated = { ...r, points: remaining };
+        safeCloudWrite('warga', r.id, updated).catch(() => {});
+        return updated;
+      }
+      return r;
+    });
+    residentsRef.current = updatedResList;
+    setResidents(updatedResList);
+    localStorage.setItem('grisspo_residents', JSON.stringify(updatedResList));
+    syncCurrentUserFromResidents(updatedResList);
 
-    setRewards((prev) =>
-      prev.map((r) => (r.id === rewardId ? { ...r, stock: r.stock - 1 } : r))
-    );
+    const updatedReward: LoyaltyReward = { ...reward, stock: reward.stock - 1 };
+    const nextRewards = rewardsRef.current.map((r) => (r.id === rewardId ? updatedReward : r));
+    rewardsRef.current = nextRewards;
+    setRewards(nextRewards);
+    localStorage.setItem('grisspo_rewards', JSON.stringify(nextRewards));
+    safeCloudWrite('katalog_benefit', updatedReward.id, updatedReward).catch(() => {});
 
     const log: PointLog = {
-      id: `pl-${Date.now()}`,
-      userId: currentUser.id,
-      houseNumber: currentUser.houseNumber,
-      userName: currentUser.name,
+      id: `pl-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      userId: targetRes?.id || active.id,
+      houseNumber: targetRes?.houseNumber || active.houseNumber,
+      userName: targetRes?.name || active.name,
       pointsChange: -reward.pointsCost,
       reason: `Penukaran benefit: ${reward.title}`,
       timestamp: new Date().toISOString().slice(0, 16).replace('T', ' ')
     };
-    setPointLogs((prev) => [log, ...prev]);
+    const nextLogs = [log, ...pointLogsRef.current];
+    pointLogsRef.current = nextLogs;
+    setPointLogs(nextLogs);
+    localStorage.setItem('grisspo_point_logs', JSON.stringify(nextLogs));
+    safeCloudWrite('point_logs', log.id, log).catch(() => {});
 
     return {
       success: true,
@@ -4160,7 +4623,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       alert('Akses Ditolak: Hanya Superadmin (Bpk. Beni B 24) yang memiliki hak menghapus log poin warga!');
       return;
     }
-    setPointLogs((prev) => prev.filter((p) => p.id !== id));
+    await markAsDeleted(id, 'point_logs');
+    const filtered = pointLogsRef.current.filter((p) => p.id !== id);
+    pointLogsRef.current = filtered;
+    setPointLogs(filtered);
+    localStorage.setItem('grisspo_point_logs', JSON.stringify(filtered));
+    try {
+      await deleteDoc(doc(db, 'point_logs', id));
+    } catch (err) {
+      console.warn('Firestore delete point_log notice:', err);
+    }
   };
 
   const clearEmailAlerts = () => {
@@ -4942,19 +5414,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const awardPointsToResident = async (residentId: string, points: number, reason: string) => {
-    const target = residents.find(
+    const target = residentsRef.current.find(
       (r) =>
         r.id === residentId ||
         r.name.trim().toLowerCase() === residentId.trim().toLowerCase() ||
-        r.houseNumber.trim().toLowerCase() === residentId.trim().toLowerCase()
+        normalizeHouseKey(r.houseNumber) === normalizeHouseKey(residentId)
     );
     if (!target) return;
-    const nextPoints = (target.points || 0) + points;
+    const nextPoints = Math.max(0, (target.points || 0) + points);
     const updated = { ...target, points: nextPoints };
-    setResidents((prev) => prev.map((r) => (r.id === target.id ? updated : r)));
-    if (currentUser && (currentUser.id === target.id || currentUser.houseNumber === target.houseNumber)) {
-      setCurrentUser((prev) => (prev ? { ...prev, points: nextPoints } : null));
-    }
+    const nextList = residentsRef.current.map((r) => (r.id === target.id ? updated : r));
+    residentsRef.current = nextList;
+    setResidents(nextList);
+    localStorage.setItem('grisspo_residents', JSON.stringify(nextList));
+    syncCurrentUserFromResidents(nextList);
+
     const log: PointLog = {
       id: `pl-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       userId: target.id,
@@ -4964,13 +5438,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       reason,
       timestamp: new Date().toISOString().slice(0, 16).replace('T', ' ')
     };
-    setPointLogs((prev) => [log, ...prev]);
-    try {
-      await setDoc(doc(db, 'warga', target.id), updated);
-      await setDoc(doc(db, 'point_logs', log.id), log);
-    } catch (e) {
-      console.warn('Firestore awardPoints notice:', e);
-    }
+    const nextLogs = [log, ...pointLogsRef.current];
+    pointLogsRef.current = nextLogs;
+    setPointLogs(nextLogs);
+    localStorage.setItem('grisspo_point_logs', JSON.stringify(nextLogs));
+    await safeCloudWrite('warga', target.id, updated);
+    await safeCloudWrite('point_logs', log.id, log);
   };
 
   // Helper untuk sinkronisasi nama warga berdasarkan nomor rumah

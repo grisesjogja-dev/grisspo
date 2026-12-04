@@ -73,7 +73,7 @@ export const DataWargaView: React.FC = () => {
   const [formPrevJimpitanDeficit, setFormPrevJimpitanDeficit] = useState<number>(0);
   const [formJimpitanPaid, setFormJimpitanPaid] = useState<number>(0);
   const [formPoints, setFormPoints] = useState<number>(50);
-  const [formPassword, setFormPassword] = useState<string>('Griss123');
+  const [formPassword, setFormPassword] = useState<string>('');
   const [formSelectedIurans, setFormSelectedIurans] = useState<string[]>(['50k']);
 
   const toggleIuranSelection = (key: string) => {
@@ -246,7 +246,7 @@ export const DataWargaView: React.FC = () => {
     setFormPrevJimpitanDeficit(r.previousMonthsJimpitanDeficit || 0);
     setFormJimpitanPaid(r.jimpitanPaidMonth || 0);
     setFormPoints(r.points || 50);
-    setFormPassword(r.password || 'Griss123');
+    setFormPassword(r.password || '');
     const defaultFee = getResidentMonthlyFee(r);
     const initialIurans = r.selectedIurans || (defaultFee === 50000 ? ['50k'] : defaultFee === 25000 ? ['25k'] : defaultFee === 30000 ? ['30k'] : defaultFee === 75000 ? ['50k', '30k'] : defaultFee === 55000 ? ['25k', '30k'] : ['50k']);
     setFormSelectedIurans(initialIurans);
@@ -279,7 +279,7 @@ export const DataWargaView: React.FC = () => {
           points: Number(formPoints),
           selectedIurans: formSelectedIurans,
           monthlyFee: calculatedFormFee,
-          password: formPassword || undefined
+          password: formPassword.trim() || undefined
         });
         setEditingResident(null);
       }
@@ -1211,13 +1211,13 @@ export const DataWargaView: React.FC = () => {
 
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">
-                      Password Login Warga (Default: Griss123)
+                      Password Login Warga (Kosongkan = Default Griss123)
                     </label>
                     <input
                       type="text"
                       value={formPassword}
                       onChange={(e) => setFormPassword(e.target.value)}
-                      placeholder="Kata sandi warga..."
+                      placeholder="Kosongkan untuk default Griss123, atau isi password baru..."
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono font-bold"
                     />
                   </div>

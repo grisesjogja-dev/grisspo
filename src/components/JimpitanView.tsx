@@ -14,6 +14,13 @@ import {
   buildBendahara1WhatsAppUrl,
   openWhatsAppLink
 } from '../utils/security';
+import {
+  getCurrentWibMonthKey,
+  formatMonthKeyToLabel,
+  parseMonthLabelToKey,
+  getAvailableJimpitanMonthKeys,
+  computeMonthlyJimpitanSnapshot
+} from '../utils/jimpitan';
 import confetti from 'canvas-confetti';
 import {
   Coins,
@@ -66,6 +73,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
     residents,
     rondaSchedule,
     jimpitReports,
+    transactions,
     submitDailyJimpit,
     updateJimpitReport,
     deleteJimpitReport,
@@ -528,44 +536,64 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
 
   // --- STATE FOR TAB 3: LAPORAN BULANAN ---
   // Rumah status "kosong (ada pemilik)" dan "belum ada pemilik" TIDAK dimasukkan dalam daftar wajib jimpitan
-  const [selectedMonth, setSelectedMonth] = useState<string>('Desember 2026');
+  const currentWibMonthKey = useMemo(() => getCurrentWibMonthKey(), []);
+  const availableMonthKeys = useMemo(
+    () => getAvailableJimpitanMonthKeys(jimpitReports, transactions, currentWibMonthKey),
+    [jimpitReports, transactions, currentWibMonthKey]
+  );
+  const [selectedMonth, setSelectedMonth] = useState<string>(() =>
+    formatMonthKeyToLabel(getCurrentWibMonthKey())
+  );
   const [monthlyBlockFilter, setMonthlyBlockFilter] = useState<'ALL' | 'A' | 'B' | 'C'>('ALL');
   const [monthlyStatusFilter, setMonthlyStatusFilter] = useState<'ALL' | 'LUNAS' | 'KURANG'>('ALL');
   const [monthlySearch, setMonthlySearch] = useState<string>('');
+
+  const selectedMonthKey = useMemo(() => parseMonthLabelToKey(selectedMonth), [selectedMonth]);
 
   // Daftar warga WAJIB jimpitan (termasuk DI HUNI PEMILIK (JIMPIT BULANAN) Rp 25.000/bln; mengecualikan rumah kosong non-jimpit)
   const wajibJimpitResidents = useMemo(() => {
     return residents.filter((r) => isResidentJimpitanObliged(r));
   }, [residents]);
 
-  const totalResidentsCount = wajibJimpitResidents.length;
-  const lunasCount = wajibJimpitResidents.filter((r) => (r.jimpitanPaidMonth || 0) >= getResidentJimpitanTarget(r)).length;
-  const totalJimpitanBulanIni = wajibJimpitResidents.reduce((acc, r) => acc + (r.jimpitanPaidMonth || 0), 0);
-  const totalTargetBulanan = wajibJimpitResidents.reduce((acc, r) => acc + getResidentJimpitanTarget(r), 0);
-  const totalDefisitBulanIni = wajibJimpitResidents.reduce((acc, r) => {
-    const paid = r.jimpitanPaidMonth || 0;
-    const resTarget = getResidentJimpitanTarget(r);
-    return acc + Math.max(0, resTarget - paid);
-  }, 0);
-  const monthlyAchievementPercent = totalTargetBulanan > 0
-    ? Math.min(100, Math.round((totalJimpitanBulanIni / totalTargetBulanan) * 100))
-    : 0;
+  // Period-accurate snapshot: when user switches periode (Oktober / November / Desember / dll), all metrics recalculate strictly for that month
+  const monthlySnapshot = useMemo(
+    () =>
+      computeMonthlyJimpitanSnapshot(
+        residents,
+        jimpitReports,
+        transactions,
+        selectedMonthKey,
+        currentWibMonthKey,
+        { preferStoredForCurrentMonth: true }
+      ),
+    [residents, jimpitReports, transactions, selectedMonthKey, currentWibMonthKey]
+  );
 
-  // Filtered residents for Monthly Report (khusus rumah wajib jimpitan)
-  const filteredMonthlyResidents = useMemo(() => {
-    return wajibJimpitResidents.filter((r) => {
+  const totalResidentsCount = monthlySnapshot.totalResidentsCount;
+  const lunasCount = monthlySnapshot.lunasCount;
+  const totalJimpitanBulanIni = monthlySnapshot.totalJimpitanBulanIni;
+  const totalTargetBulanan = monthlySnapshot.totalTargetBulanan;
+  const totalDefisitBulanIni = monthlySnapshot.totalDefisitBulanIni;
+  const totalAkumulasiLalu = monthlySnapshot.totalAkumulasiLalu;
+  const totalAkumulasiDefisit = monthlySnapshot.totalAkumulasiDefisit;
+  const monthlyAchievementPercent = monthlySnapshot.monthlyAchievementPercent;
+  const blockStats = monthlySnapshot.blockStats;
+
+  // Filtered rows for Monthly Report strictly for the selected period
+  const filteredMonthlyRows = useMemo(() => {
+    return monthlySnapshot.rows.filter((row) => {
+      const r = row.resident;
       const matchBlock = monthlyBlockFilter === 'ALL' || r.block === monthlyBlockFilter;
-      const isLunas = (r.jimpitanPaidMonth || 0) >= getResidentJimpitanTarget(r);
       const matchStatus =
         monthlyStatusFilter === 'ALL' ||
-        (monthlyStatusFilter === 'LUNAS' && isLunas) ||
-        (monthlyStatusFilter === 'KURANG' && !isLunas);
+        (monthlyStatusFilter === 'LUNAS' && row.isLunas) ||
+        (monthlyStatusFilter === 'KURANG' && !row.isLunas);
       const matchSearch =
         r.name.toLowerCase().includes(monthlySearch.toLowerCase()) ||
         r.houseNumber.toLowerCase().includes(monthlySearch.toLowerCase());
       return matchBlock && matchStatus && matchSearch;
     });
-  }, [wajibJimpitResidents, monthlyBlockFilter, monthlyStatusFilter, monthlySearch]);
+  }, [monthlySnapshot.rows, monthlyBlockFilter, monthlyStatusFilter, monthlySearch]);
 
   // --- STATE FOR BAYAR KEKURANGAN JIMPITAN MODAL ---
   const [isPayModalOpen, setIsPayModalOpen] = useState(false);
@@ -584,36 +612,6 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
   } | null>(null);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const ben1Contact = useMemo(() => getBendahara1Contact(residents), [residents]);
-
-  const totalAkumulasiDefisit = useMemo(() => {
-    return wajibJimpitResidents.reduce((acc, r) => {
-      const resTarget = getResidentJimpitanTarget(r);
-      const curDef = Math.max(0, resTarget - (r.jimpitanPaidMonth || 0));
-      const prevDef = r.previousMonthsJimpitanDeficit || 0;
-      return acc + curDef + prevDef;
-    }, 0);
-  }, [wajibJimpitResidents]);
-
-  const blockStats = useMemo(() => {
-    const blocks = ['A', 'B', 'C'] as const;
-    return blocks.map((blk) => {
-      const blockResidents = wajibJimpitResidents.filter((r) => r.block === blk);
-      const count = blockResidents.length;
-      const target = blockResidents.reduce((acc, r) => acc + getResidentJimpitanTarget(r), 0);
-      const collected = blockResidents.reduce((acc, r) => acc + (r.jimpitanPaidMonth || 0), 0);
-      const lunas = blockResidents.filter((r) => (r.jimpitanPaidMonth || 0) >= getResidentJimpitanTarget(r)).length;
-      const percent = target > 0 ? Math.min(100, Math.round((collected / target) * 100)) : 0;
-      return {
-        block: blk,
-        count,
-        target,
-        collected,
-        lunas,
-        kurang: count - lunas,
-        percent
-      };
-    });
-  }, [wajibJimpitResidents]);
 
   const handleOpenPayModal = (resident?: Resident) => {
     const target = resident || (currentUser ? residents.find((r) => r.houseNumber === currentUser.houseNumber) : undefined) || wajibJimpitResidents[0] || residents[0];
@@ -1872,9 +1870,14 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
                 onChange={(e) => setSelectedMonth(e.target.value)}
                 className="px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:outline-none"
               >
-                <option value="Oktober 2026">Periode: Oktober 2026</option>
-                <option value="November 2026">Periode: November 2026</option>
-                <option value="Desember 2026">Periode: Desember 2026</option>
+                {availableMonthKeys.map((mKey) => {
+                  const label = formatMonthKeyToLabel(mKey);
+                  return (
+                    <option key={mKey} value={label}>
+                      Periode: {label}
+                    </option>
+                  );
+                })}
               </select>
 
               <button
@@ -1886,7 +1889,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
               </button>
 
               <button
-                onClick={() => exportMonthlyJimpitanToPDF(wajibJimpitResidents, jimpitReports, selectedMonth)}
+                onClick={() => exportMonthlyJimpitanToPDF(wajibJimpitResidents, jimpitReports, selectedMonth, monthlySnapshot)}
                 className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
               >
                 <Printer size={14} />
@@ -1894,7 +1897,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
               </button>
 
               <button
-                onClick={() => exportJimpitanReportToExcel(wajibJimpitResidents, jimpitReports)}
+                onClick={() => exportJimpitanReportToExcel(wajibJimpitResidents, jimpitReports, monthlySnapshot, selectedMonth)}
                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
               >
                 <FileSpreadsheet size={14} />
@@ -1906,7 +1909,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
           {/* 4 KPI Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-xs font-semibold text-slate-500">Target Bulanan Kas</span>
+              <span className="text-xs font-semibold text-slate-500">Target Kas ({selectedMonth})</span>
               <div className="text-xl font-black text-slate-900 mt-1">
                 Rp {totalTargetBulanan.toLocaleString('id-ID')}
               </div>
@@ -1914,7 +1917,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
             </div>
 
             <div className="bg-white p-5 rounded-2xl border border-emerald-100 shadow-xs">
-              <span className="text-xs font-semibold text-emerald-700">Total Terkumpul Bulan Ini</span>
+              <span className="text-xs font-semibold text-emerald-700">Terkumpul ({selectedMonth})</span>
               <div className="text-xl font-black text-emerald-600 mt-1">
                 Rp {totalJimpitanBulanIni.toLocaleString('id-ID')}
               </div>
@@ -1931,7 +1934,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
                 Rp {totalAkumulasiDefisit.toLocaleString('id-ID')}
               </div>
               <p className="text-[11px] text-amber-700 mt-0.5">
-                Bulan Ini: Rp {totalDefisitBulanIni.toLocaleString('id-ID')} &bull; Otomatis Terakumulasi
+                Bulan Ini: Rp {totalDefisitBulanIni.toLocaleString('id-ID')} &bull; Lalu (s.d {monthlySnapshot.prevEndDateLabel}): Rp {totalAkumulasiLalu.toLocaleString('id-ID')}
               </p>
             </div>
 
@@ -2062,10 +2065,10 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
             <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
               <div>
                 <h4 className="text-xs sm:text-sm font-bold text-slate-800">
-                  Data Lengkap {filteredMonthlyResidents.length} Rumah (Periode: {selectedMonth})
+                  Data Lengkap {filteredMonthlyRows.length} Rumah (Periode: {selectedMonth})
                 </h4>
                 <p className="text-[11px] text-slate-500">
-                  Kekurangan jimpitan otomatis terakumulasi ke bulan berikutnya sesuai Tata Tertib 2026.
+                  Akumulasi Lalu merupakan total kekurangan s.d <strong>{monthlySnapshot.prevEndDateLabel}</strong> (sebelum periode {selectedMonth}).
                 </p>
               </div>
               <span className="text-xs text-amber-800 bg-amber-100 px-3 py-1 rounded-full font-bold">
@@ -2084,19 +2087,18 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
                     <th className="py-3 px-3 text-right">Target</th>
                     <th className="py-3 px-3 text-right">Bulan Ini</th>
                     <th className="py-3 px-3 text-right">Kurang Bulan Ini</th>
-                    <th className="py-3 px-3 text-right">Akumulasi Lalu</th>
+                    <th className="py-3 px-3 text-right">
+                      <div>Akumulasi Lalu</div>
+                      <div className="text-[10px] font-semibold text-slate-400">s.d {monthlySnapshot.prevEndDateLabel}</div>
+                    </th>
                     <th className="py-3 px-3 text-right">Total Tunggakan</th>
                     <th className="py-3 px-3 text-center">Aksi / Pelunasan</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredMonthlyResidents.map((r, idx) => {
-                    const resTarget = getResidentJimpitanTarget(r);
+                  {filteredMonthlyRows.map((row, idx) => {
+                    const { resident: r, target: resTarget, paid, curDeficit, prevDeficit, totalDeficit } = row;
                     const isJimpitBulanan = r.statusRumah === 'DI HUNI PEMILIK (JIMPIT BULANAN)';
-                    const paid = r.jimpitanPaidMonth || 0;
-                    const curDeficit = Math.max(0, resTarget - paid);
-                    const prevDeficit = r.previousMonthsJimpitanDeficit || 0;
-                    const totalDeficit = prevDeficit;
 
                     return (
                       <tr key={r.id} className="hover:bg-slate-50/80 transition">

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { User, Phone, Home, Users, Lock, Shield, CheckCircle2, X, Sparkles, Fingerprint } from 'lucide-react';
 import confetti from 'canvas-confetti';
@@ -12,26 +12,42 @@ interface EditProfileModalProps {
 export const EditProfileModal: React.FC<EditProfileModalProps> = ({ isOpen, onClose }) => {
   const { currentUser, updateResidentProfile, residents } = useApp();
 
-  if (!isOpen || !currentUser) return null;
+  const currentResident = currentUser
+    ? residents.find(
+        (r) =>
+          r.id === currentUser.id ||
+          r.houseNumber.replace(/\s+/g, '').toUpperCase() === currentUser.houseNumber.replace(/\s+/g, '').toUpperCase()
+      )
+    : undefined;
 
-  const currentResident = residents.find(
-    (r) =>
-      r.id === currentUser.id ||
-      r.houseNumber.replace(/\s+/g, '').toUpperCase() === currentUser.houseNumber.replace(/\s+/g, '').toUpperCase()
-  );
-
-  const [name, setName] = useState(currentUser.name || '');
-  const [phone, setPhone] = useState(currentResident?.phone || currentUser.phone || '');
-  const [familyMembers, setFamilyMembers] = useState(currentResident?.familyMembers || 1);
-  const [password, setPassword] = useState(currentResident?.password || '');
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [familyMembers, setFamilyMembers] = useState(1);
+  const [password, setPassword] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
   const [bioNotice, setBioNotice] = useState('');
+
+  useEffect(() => {
+    if (isOpen && currentUser) {
+      setName(currentUser.name || '');
+      setPhone(currentResident?.phone || currentUser.phone || '');
+      setFamilyMembers(currentResident?.familyMembers ?? 1);
+      setPassword(currentResident?.password || '');
+      setSuccessMsg('');
+      setErrorMsg('');
+      setBioNotice('');
+    }
+  }, [isOpen, currentUser?.id, currentResident?.password, currentResident?.phone, currentResident?.familyMembers]);
+
+  if (!isOpen || !currentUser) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg('');
     if (!name.trim()) {
-      alert('Nama warga tidak boleh kosong!');
+      setErrorMsg('Nama warga tidak boleh kosong!');
       return;
     }
 
@@ -48,13 +64,13 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ isOpen, onCl
         confetti({ particleCount: 60, spread: 60 });
       } catch {}
 
-      setSuccessMsg('Profil berhasil diperbarui dan tersimpan ke Firebase Cloud!');
+      setSuccessMsg('Profil & password berhasil diperbarui dan tersinkron ke Firebase secara real-time!');
       setTimeout(() => {
         setSuccessMsg('');
         onClose();
       }, 1500);
     } catch (err: any) {
-      alert('Gagal memperbarui profil: ' + err.message);
+      setErrorMsg('Gagal memperbarui profil: ' + (err?.message || 'Terjadi kesalahan'));
     } finally {
       setIsSaving(false);
     }
@@ -94,6 +110,11 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ isOpen, onCl
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+            {errorMsg && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700">
+                {errorMsg}
+              </div>
+            )}
             {/* House Number (Read-only) */}
             <div>
               <label className="block text-xs font-bold text-slate-600 mb-1 flex items-center gap-1.5">
@@ -171,16 +192,20 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ isOpen, onCl
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
                 <Lock size={14} className="text-amber-600" />
-                <span>Password Akun Portal Baru</span>
+                <span>Password Akun Portal</span>
               </label>
               <input
                 type="text"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Kosongkan jika tetap gunakan Griss123"
+                placeholder={currentResident?.password ? 'Password kustom aktif' : 'Kosongkan jika tetap gunakan Griss123'}
                 className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
-              <p className="text-[10px] text-slate-400 mt-0.5">Password khusus untuk login akun rumah ini</p>
+              <p className="text-[10px] text-slate-500 mt-0.5">
+                {currentResident?.password
+                  ? 'Password terbaru otomatis berlaku di semua perangkat (password default tidak lagi aktif).'
+                  : 'Jika diisi password baru, akun hanya bisa login memakai password terbaru.'}
+              </p>
             </div>
 
             {/* Daftarkan Biometrik Sidik Jari / Wajah */}
