@@ -534,8 +534,9 @@ interface AppContextType {
   // Name Resolver by House Number Helper
   getResidentNameByHouse: (houseNumber: string, fallbackName?: string) => string;
 
-  // Jimpitan Report Edit
+  // Jimpitan Report Edit & Pre-November Deficit Sync
   updateJimpitReport: (report: JimpitDailyReport) => Promise<void>;
+  syncPreNovJimpitanDeficits: (entries: Array<{ residentId: string; preNovDeficit: number }>) => Promise<void>;
   // Pengurus Modal
   isPengurusOpen: boolean;
   setIsPengurusOpen: (open: boolean) => void;
@@ -2417,15 +2418,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (snap.exists()) rolloverData = snap.data();
         } catch {
           // Offline or permission fallback: rely on local flag safely without multi-rollover
+          const localV3 = localStorage.getItem('grisspo_jimpit_ledger_v3_month');
           const localV2 = localStorage.getItem('grisspo_jimpit_ledger_v2_month');
-          rolloverData = localV2 === currMonthKey
-            ? { ledgerVersion: 2, lastRolloverMonth: currMonthKey, pointsRecoveredV1: true }
-            : null;
+          rolloverData =
+            localV3 === currMonthKey
+              ? { ledgerVersion: 3, lastRolloverMonth: currMonthKey, pointsRecoveredV1: true }
+              : localV2 === currMonthKey
+              ? { ledgerVersion: 2, lastRolloverMonth: currMonthKey, pointsRecoveredV1: true }
+              : null;
         }
 
+        const ledgerAlreadyV2Plus = Boolean(rolloverData && (rolloverData.ledgerVersion || 0) >= 2);
         const needsLedgerRepair =
           !rolloverData ||
-          rolloverData.ledgerVersion !== 2 ||
+          (rolloverData.ledgerVersion || 0) < 3 ||
           rolloverData.lastRolloverMonth !== currMonthKey;
         const needsPointsRecovery = !rolloverData || !rolloverData.pointsRecoveredV1;
 
@@ -2632,13 +2638,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
         }
 
-        // 2. Reconcile Akumulasi Lalu (previousMonthsJimpitanDeficit <= Nov 30) & December jimpitanPaidMonth
+        // 2. Reconcile Pre-Nov baseline, Akumulasi Lalu (<= Nov 30), & active month jimpitanPaidMonth
         const jimpitReconcile = buildReconciledResidentsJimpitan(
           workingResidents,
           jimpitReportsRef.current,
           transactionsRef.current,
           currMonthKey,
-          { rebuildPrevDeficitFromLedger: needsLedgerRepair }
+          { rebuildPrevDeficitFromLedger: needsLedgerRepair, ledgerAlreadyV2Plus }
         );
 
         if (jimpitReconcile.changed) {
@@ -2678,13 +2684,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         localStorage.setItem('grisspo_last_jimpit_rollover_month', currMonthKey);
         localStorage.setItem('grisspo_jimpit_ledger_v2_month', currMonthKey);
+        localStorage.setItem('grisspo_jimpit_ledger_v3_month', currMonthKey);
         cloudRolloverDoneForMonthRef.current = currMonthKey;
 
         if (!isQuotaExhaustedToday()) {
           await setDoc(
             rolloverRef,
             sanitizeForFirestore({
-              ledgerVersion: 2,
+              ledgerVersion: 3,
               lastRolloverMonth: currMonthKey,
               pointsRecoveredV1: true,
               updatedAt: new Date().toISOString()
@@ -3299,6 +3306,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           iuranUnpaidMonths: 0,
           unpaidMonthNames: [],
           monthlyIuranPaid: true,
+          preNovJimpitanDeficit: 0,
           previousMonthsJimpitanDeficit: 0,
           jimpitanPaidMonth: getResidentJimpitanTarget(r),
           appliedIuranCredits: {},
@@ -3363,14 +3371,119 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  // Helper: Recalculate historical & pre-November jimpitan state and sync modified warga to Firebase
+  const reconcileAndPersistJimpitanState = async (
+    baseResidents: Resident[],
+    reportsList: JimpitDailyReport[],
+    trxList: Transaction[],
+    rebuildPrev = true
+  ) => {
+    const resCheck = buildReconciledResidentsJimpitan(
+      baseResidents,
+      reportsList,
+      trxList,
+      getCurrentWibMonthKey(),
+      { rebuildPrevDeficitFromLedger: rebuildPrev, ledgerAlreadyV2Plus: true }
+    );
+    if (resCheck.changed) {
+      residentsRef.current = resCheck.updatedResidents;
+      setResidents(resCheck.updatedResidents);
+      syncCurrentUserFromResidents(resCheck.updatedResidents);
+      localStorage.setItem('grisspo_residents', JSON.stringify(resCheck.updatedResidents));
+      for (const modRes of resCheck.modified) {
+        await safeCloudWrite('warga', modRes.id, modRes).catch(() => {});
+      }
+      return resCheck.updatedResidents;
+    }
+    return baseResidents;
+  };
+
   // Resident actions with Firestore sync
   const updateResident = async (resident: Resident) => {
-    const cleanRes = sanitizeForFirestore(resident);
-    const next = residentsRef.current.map((r) => (r.id === cleanRes.id ? cleanRes : r));
+    const prevExisting = residentsRef.current.find((r) => r.id === resident.id);
+    let cleanRes = sanitizeForFirestore(resident);
+
+    const preNovExplicitlyChanged =
+      prevExisting &&
+      cleanRes.preNovJimpitanDeficit !== undefined &&
+      cleanRes.preNovJimpitanDeficit !== prevExisting.preNovJimpitanDeficit;
+
+    // If DataWarga changed previousMonthsJimpitanDeficit directly without changing preNovJimpitanDeficit,
+    // reflect that manual delta onto preNovJimpitanDeficit so pre-Nov edits persist across rollovers & months
+    if (
+      prevExisting &&
+      !preNovExplicitlyChanged &&
+      cleanRes.previousMonthsJimpitanDeficit !== undefined &&
+      cleanRes.previousMonthsJimpitanDeficit !== prevExisting.previousMonthsJimpitanDeficit
+    ) {
+      const deltaPrev =
+        (Number(cleanRes.previousMonthsJimpitanDeficit) || 0) -
+        (Number(prevExisting.previousMonthsJimpitanDeficit) || 0);
+      const basePreNov = Number(prevExisting.preNovJimpitanDeficit ?? 0) || 0;
+      cleanRes = sanitizeForFirestore({
+        ...cleanRes,
+        preNovJimpitanDeficit: Math.max(0, basePreNov + deltaPrev)
+      });
+    }
+
+    let next = residentsRef.current.map((r) => (r.id === cleanRes.id ? cleanRes : r));
+    if (preNovExplicitlyChanged) {
+      const resCheck = buildReconciledResidentsJimpitan(
+        next,
+        jimpitReportsRef.current,
+        transactionsRef.current,
+        getCurrentWibMonthKey(),
+        { rebuildPrevDeficitFromLedger: true, ledgerAlreadyV2Plus: true }
+      );
+      next = resCheck.updatedResidents;
+      cleanRes = next.find((r) => r.id === cleanRes.id) || cleanRes;
+    }
+
     residentsRef.current = next;
     setResidents(next);
+    syncCurrentUserFromResidents(next);
     localStorage.setItem('grisspo_residents', JSON.stringify(next));
     await safeCloudWrite('warga', cleanRes.id, cleanRes);
+  };
+
+  const syncPreNovJimpitanDeficits = async (
+    entries: Array<{ residentId: string; preNovDeficit: number }>
+  ) => {
+    const map = new Map<string, number>();
+    entries.forEach((e) => {
+      map.set(e.residentId, Math.max(0, Number(e.preNovDeficit) || 0));
+    });
+    const baseUpdated = residentsRef.current.map((r) => {
+      if (!map.has(r.id)) return r;
+      return sanitizeForFirestore({
+        ...r,
+        preNovJimpitanDeficit: map.get(r.id)!
+      });
+    });
+
+    const reconciled = buildReconciledResidentsJimpitan(
+      baseUpdated,
+      jimpitReportsRef.current,
+      transactionsRef.current,
+      getCurrentWibMonthKey(),
+      { rebuildPrevDeficitFromLedger: true, ledgerAlreadyV2Plus: true }
+    );
+
+    const finalList = reconciled.updatedResidents;
+    residentsRef.current = finalList;
+    setResidents(finalList);
+    syncCurrentUserFromResidents(finalList);
+    localStorage.setItem('grisspo_residents', JSON.stringify(finalList));
+
+    const docsToSync = new Map<string, Resident>();
+    finalList.forEach((r) => {
+      if (map.has(r.id)) docsToSync.set(r.id, r);
+    });
+    reconciled.modified.forEach((m) => docsToSync.set(m.id, m));
+
+    for (const docRes of docsToSync.values()) {
+      await safeCloudWrite('warga', docRes.id, docRes);
+    }
   };
 
   const toggleBerkasKependudukan = async (
@@ -3605,6 +3718,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem('grisspo_transactions', JSON.stringify(nextTrx));
     await safeCloudWrite('keuangan_transaksi', jimpitTrx.id, jimpitTrx);
 
+    // If report was recorded for a previous month (e.g., Oktober / November), accumulate into Akumulasi Lalu immediately
+    if (!isActiveCurrMonth) {
+      await reconcileAndPersistJimpitanState(residentsRef.current, nextReports, nextTrx, true);
+    }
+
     // Add announcement
     await addAnnouncement(
       `Jimpitan Online Hari ${reportData.day} Selesai Diambil`,
@@ -3674,6 +3792,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await deleteDoc(doc(db, 'jimpitan_records', id));
     } catch (err) {
       console.warn('Firestore delete jimpitan notice:', err);
+    }
+
+    if (
+      reportToDelete &&
+      reportToDelete.date &&
+      reportToDelete.date.slice(0, 7) !== getCurrentWibMonthKey()
+    ) {
+      await reconcileAndPersistJimpitanState(
+        residentsRef.current,
+        filtered,
+        transactionsRef.current,
+        true
+      );
     }
   };
 
@@ -4141,6 +4272,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setJimpitReports(nextJimpit);
         localStorage.setItem('grisspo_jimpit_reports', JSON.stringify(nextJimpit));
         safeCloudWrite('jimpitan_records', jimpitReport.id, jimpitReport).catch(() => {});
+
+        if (dateStr.slice(0, 7) < getCurrentWibMonthKey()) {
+          await reconcileAndPersistJimpitanState(residentsRef.current, nextJimpit, transactionsRef.current, true);
+        }
       }
     }
 
@@ -5534,7 +5669,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       transactionId: targetTrxId
     });
 
-    if (oldReport) {
+    const activeCurrMonthKey = getCurrentWibMonthKey();
+    const isActiveCurrMonth = !cleanReport.date || cleanReport.date.slice(0, 7) === activeCurrMonthKey;
+    const isPelunasan = cleanReport.reportType === 'pelunasan' || cleanReport.id.startsWith('jimpit-pay-');
+
+    if (oldReport && isActiveCurrMonth && !isPelunasan) {
       const normalizeHouse = (h: string) => h.replace(/\s+/g, '').toUpperCase();
       const oldMap: Record<string, number> = {};
       const newMap: Record<string, number> = {};
@@ -5564,6 +5703,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (modifiedResidents.length > 0) {
         residentsRef.current = updatedResList;
         setResidents(updatedResList);
+        syncCurrentUserFromResidents(updatedResList);
         localStorage.setItem('grisspo_residents', JSON.stringify(updatedResList));
         for (const modRes of modifiedResidents) {
           safeCloudWrite('warga', modRes.id, modRes).catch(() => {});
@@ -5577,7 +5717,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem('grisspo_jimpit_reports', JSON.stringify(next));
     await safeCloudWrite('jimpitan_records', cleanReport.id, cleanReport);
 
-    const isPelunasan = cleanReport.reportType === 'pelunasan' || cleanReport.id.startsWith('jimpit-pay-');
     const updatedDescription = isPelunasan
       ? cleanReport.notes || `Pelunasan Kekurangan Jimpitan (${cleanReport.date})`
       : `Pemasukan Jimpitan Ronda Online (${cleanReport.day}, ${cleanReport.date}) oleh ${cleanReport.collectedBy}`;
@@ -5585,6 +5724,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const linked = transactionsRef.current.find(
       (t) => t.id === cleanReport.transactionId || t.id === `trx-${cleanReport.id}`
     );
+    let nextTrxList = transactionsRef.current;
     if (linked) {
       await updateTransaction({
         ...linked,
@@ -5594,6 +5734,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recordedBy: cleanReport.collectedBy,
         description: updatedDescription
       });
+      nextTrxList = transactionsRef.current;
     } else {
       const effectiveTimestamp = new Date(`${cleanReport.date}T21:00:00+07:00`).getTime();
       const hash = await computeTransactionHash(
@@ -5604,7 +5745,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cleanReport.collectedBy,
         effectiveTimestamp
       );
-      const isPelunasan = cleanReport.reportType === 'pelunasan' || cleanReport.id.startsWith('jimpit-pay-');
       const newJimpitTrx: Transaction = {
         id: targetTrxId,
         type: 'pemasukan',
@@ -5620,11 +5760,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isAnomaly: false,
         timestamp: Number.isFinite(effectiveTimestamp) ? effectiveTimestamp : Date.now()
       };
-      const nextTrx = [newJimpitTrx, ...transactionsRef.current];
-      transactionsRef.current = nextTrx;
-      setTransactions(nextTrx);
-      localStorage.setItem('grisspo_transactions', JSON.stringify(nextTrx));
+      nextTrxList = [newJimpitTrx, ...transactionsRef.current];
+      transactionsRef.current = nextTrxList;
+      setTransactions(nextTrxList);
+      localStorage.setItem('grisspo_transactions', JSON.stringify(nextTrxList));
       await safeCloudWrite('keuangan_transaksi', newJimpitTrx.id, newJimpitTrx);
+    }
+
+    if (!isActiveCurrMonth || isPelunasan) {
+      await reconcileAndPersistJimpitanState(residentsRef.current, next, nextTrxList, true);
     }
   };
 
@@ -5964,6 +6108,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         jimpitReports,
         submitDailyJimpit,
         updateJimpitReport,
+        syncPreNovJimpitanDeficits,
         deleteJimpitReport,
         payJimpitanDeficit,
         removeRondaMember,

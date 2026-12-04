@@ -30,6 +30,7 @@ export interface Resident {
   unpaidMonthNames?: string[]; // e.g. ["September 2026", "Oktober 2026"]
   lastWhatsAppWarningSent?: string;
   jimpitanPaidMonth?: number; // total paid this month
+  preNovJimpitanDeficit?: number; // accumulated deficit input before Nov 2026 (s.d. 31 Okt 2026)
   previousMonthsJimpitanDeficit?: number; // accumulated deficit carried over from previous months
   points: number;
   password?: string;

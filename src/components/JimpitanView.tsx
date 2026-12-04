@@ -56,7 +56,8 @@ import {
   LogIn,
   AlertTriangle,
   Key,
-  Edit2
+  Edit2,
+  RefreshCw
 } from 'lucide-react';
 import { DetailToggle } from './DetailToggle';
 
@@ -76,6 +77,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
     transactions,
     submitDailyJimpit,
     updateJimpitReport,
+    syncPreNovJimpitanDeficits,
     deleteJimpitReport,
     payJimpitanDeficit,
     currentUser,
@@ -555,6 +557,16 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
     return residents.filter((r) => isResidentJimpitanObliged(r));
   }, [residents]);
 
+  // Daftar warga yang muncul di modal bayar (wajib jimpit + warga dengan tunggakan sebelum November / bulan lalu)
+  const payEligibleResidents = useMemo(() => {
+    return residents.filter(
+      (r) =>
+        isResidentJimpitanObliged(r) ||
+        (r.previousMonthsJimpitanDeficit || 0) > 0 ||
+        (r.preNovJimpitanDeficit || 0) > 0
+    );
+  }, [residents]);
+
   // Period-accurate snapshot: when user switches periode (Oktober / November / Desember / dll), all metrics recalculate strictly for that month
   const monthlySnapshot = useMemo(
     () =>
@@ -613,15 +625,65 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const ben1Contact = useMemo(() => getBendahara1Contact(residents), [residents]);
 
+  // --- STATE FOR INPUT & SINKRONISASI KEKURANGAN SEBELUM NOVEMBER ---
+  const [isPreNovModalOpen, setIsPreNovModalOpen] = useState(false);
+  const [preNovDraftMap, setPreNovDraftMap] = useState<Record<string, number>>({});
+  const [preNovSearch, setPreNovSearch] = useState('');
+  const [preNovBlockFilter, setPreNovBlockFilter] = useState<'ALL' | 'A' | 'B' | 'C'>('ALL');
+  const [isSavingPreNov, setIsSavingPreNov] = useState(false);
+
+  const novemberSnapshot = useMemo(
+    () =>
+      computeMonthlyJimpitanSnapshot(
+        residents,
+        jimpitReports,
+        transactions,
+        '2026-11',
+        currentWibMonthKey
+      ),
+    [residents, jimpitReports, transactions, currentWibMonthKey]
+  );
+
+  const handleOpenPreNovModal = () => {
+    const initialMap: Record<string, number> = {};
+    residents.forEach((r) => {
+      if (r.preNovJimpitanDeficit !== undefined) {
+        initialMap[r.id] = Math.max(0, Number(r.preNovJimpitanDeficit) || 0);
+      } else {
+        const novRow = novemberSnapshot.rowsById[r.id];
+        initialMap[r.id] = novRow ? novRow.prevDeficit : (r.previousMonthsJimpitanDeficit || 0);
+      }
+    });
+    setPreNovDraftMap(initialMap);
+    setPreNovSearch('');
+    setPreNovBlockFilter('ALL');
+    setIsPreNovModalOpen(true);
+  };
+
+  const handleSavePreNovDeficits = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const entries = residents.map((r) => ({
+      residentId: r.id,
+      preNovDeficit: Math.max(0, Number(preNovDraftMap[r.id]) || 0)
+    }));
+    setIsSavingPreNov(true);
+    try {
+      await syncPreNovJimpitanDeficits(entries);
+      setIsPreNovModalOpen(false);
+    } finally {
+      setIsSavingPreNov(false);
+    }
+  };
+
   const handleOpenPayModal = (resident?: Resident) => {
-    const target = resident || (currentUser ? residents.find((r) => r.houseNumber === currentUser.houseNumber) : undefined) || wajibJimpitResidents[0] || residents[0];
+    const target = resident || (currentUser ? residents.find((r) => r.houseNumber === currentUser.houseNumber) : undefined) || payEligibleResidents[0] || residents[0];
     if (!target) return;
     setSelectedResidentForPay(target);
-    const resTarget = getResidentJimpitanTarget(target) || 15000;
-    const curDef = Math.max(0, resTarget - (target.jimpitanPaidMonth || 0));
+    const resTarget = getResidentJimpitanTarget(target);
+    const curDef = resTarget > 0 ? Math.max(0, resTarget - (target.jimpitanPaidMonth || 0)) : 0;
     const prevDef = target.previousMonthsJimpitanDeficit || 0;
     const totalDef = curDef + prevDef;
-    setPayAmountInput(totalDef > 0 ? totalDef : resTarget);
+    setPayAmountInput(totalDef > 0 ? totalDef : (resTarget || 15000));
     setPayNotes(`Pelunasan kekurangan jimpitan ${selectedMonth}`);
     setPaySuccessReceipt(null);
     setIsPayModalOpen(true);
@@ -631,11 +693,11 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
     const target = residents.find((r) => r.id === resId);
     if (!target) return;
     setSelectedResidentForPay(target);
-    const resTarget = getResidentJimpitanTarget(target) || 15000;
-    const curDef = Math.max(0, resTarget - (target.jimpitanPaidMonth || 0));
+    const resTarget = getResidentJimpitanTarget(target);
+    const curDef = resTarget > 0 ? Math.max(0, resTarget - (target.jimpitanPaidMonth || 0)) : 0;
     const prevDef = target.previousMonthsJimpitanDeficit || 0;
     const totalDef = curDef + prevDef;
-    setPayAmountInput(totalDef > 0 ? totalDef : resTarget);
+    setPayAmountInput(totalDef > 0 ? totalDef : (resTarget || 15000));
   };
 
   const handleExecutePay = async (e: React.FormEvent) => {
@@ -1880,6 +1942,17 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
                 })}
               </select>
 
+              {(isSuperadmin || isAdminRole) && (
+                <button
+                  type="button"
+                  onClick={handleOpenPreNovModal}
+                  className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
+                >
+                  <RefreshCw size={14} />
+                  <span>Sinkron Kurang Sebelum Nov</span>
+                </button>
+              )}
+
               <button
                 onClick={() => handleOpenPayModal()}
                 className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-xl text-xs font-black transition flex items-center gap-1.5 shadow-md shadow-emerald-600/30"
@@ -1889,7 +1962,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
               </button>
 
               <button
-                onClick={() => exportMonthlyJimpitanToPDF(wajibJimpitResidents, jimpitReports, selectedMonth, monthlySnapshot)}
+                onClick={() => exportMonthlyJimpitanToPDF(residents, jimpitReports, selectedMonth, monthlySnapshot)}
                 className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
               >
                 <Printer size={14} />
@@ -1897,7 +1970,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
               </button>
 
               <button
-                onClick={() => exportJimpitanReportToExcel(wajibJimpitResidents, jimpitReports, monthlySnapshot, selectedMonth)}
+                onClick={() => exportJimpitanReportToExcel(residents, jimpitReports, monthlySnapshot, selectedMonth)}
                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
               >
                 <FileSpreadsheet size={14} />
@@ -1913,7 +1986,12 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
               <div className="text-xl font-black text-slate-900 mt-1">
                 Rp {totalTargetBulanan.toLocaleString('id-ID')}
               </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">{totalResidentsCount} Rumah Wajib Jimpit (Rp 15rb / Rp 25rb)</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                {wajibJimpitResidents.length} Rumah Wajib Jimpit
+                {totalResidentsCount > wajibJimpitResidents.length
+                  ? ` + ${totalResidentsCount - wajibJimpitResidents.length} Tunggakan Lalu`
+                  : ' (Rp 15rb / Rp 25rb)'}
+              </p>
             </div>
 
             <div className="bg-white p-5 rounded-2xl border border-emerald-100 shadow-xs">
@@ -2566,9 +2644,9 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
                       onChange={(e) => handleSelectResidentForPay(e.target.value)}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     >
-                      {wajibJimpitResidents.map((r) => {
+                      {payEligibleResidents.map((r) => {
                         const resTarget = getResidentJimpitanTarget(r);
-                        const cur = Math.max(0, resTarget - (r.jimpitanPaidMonth || 0));
+                        const cur = resTarget > 0 ? Math.max(0, resTarget - (r.jimpitanPaidMonth || 0)) : 0;
                         const prev = r.previousMonthsJimpitanDeficit || 0;
                         const tot = cur + prev;
                         return (
@@ -3033,6 +3111,158 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
                 >
                   Simpan Perubahan Laporan (Superadmin)
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: INPUT & SINKRONISASI KEKURANGAN JIMPITAN SEBELUM NOVEMBER          */}
+      {/* ========================================================================= */}
+      {isPreNovModalOpen && (isSuperadmin || isAdminRole) && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl max-w-3xl w-full overflow-hidden border border-slate-200 shadow-2xl max-h-[90vh] flex flex-col">
+            <div className="bg-slate-900 text-white p-5 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center border border-amber-500/30">
+                  <RefreshCw size={20} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold">Input &amp; Sinkronisasi Kekurangan Sebelum November</h3>
+                  <p className="text-[11px] text-amber-300">
+                    Tunggakan s.d. 31 Oktober 2026 otomatis terakumulasi ke November, Desember, Dashboard &amp; Firebase
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPreNovModalOpen(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePreNovDeficits} className="flex flex-col flex-1 overflow-hidden text-xs">
+              <div className="p-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-1.5">
+                  {(['ALL', 'A', 'B', 'C'] as const).map((b) => (
+                    <button
+                      key={b}
+                      type="button"
+                      onClick={() => setPreNovBlockFilter(b)}
+                      className={`px-2.5 py-1 rounded-lg font-bold transition ${
+                        preNovBlockFilter === b
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {b === 'ALL' ? 'Semua Blok' : `Blok ${b}`}
+                    </button>
+                  ))}
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search size={13} className="absolute left-3 top-2.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={preNovSearch}
+                    onChange={(e) => setPreNovSearch(e.target.value)}
+                    placeholder="Cari nama atau no. rumah..."
+                    className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="overflow-y-auto flex-1 p-4">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-600 font-bold border-b border-slate-200">
+                      <th className="py-2.5 px-3">Rumah</th>
+                      <th className="py-2.5 px-3">Warga / Status</th>
+                      <th className="py-2.5 px-3 text-right">Kurang Sebelum Nov (Rp)</th>
+                      <th className="py-2.5 px-3 text-right">Kurang Nov</th>
+                      <th className="py-2.5 px-3 text-right">Akumulasi s.d. 30 Nov</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {residents
+                      .filter((r) => {
+                        const mBlock = preNovBlockFilter === 'ALL' || r.block === preNovBlockFilter;
+                        const q = preNovSearch.trim().toLowerCase();
+                        const mQuery =
+                          !q ||
+                          r.name.toLowerCase().includes(q) ||
+                          r.houseNumber.toLowerCase().includes(q);
+                        return mBlock && mQuery;
+                      })
+                      .map((r) => {
+                        const preNovVal = Math.max(0, Number(preNovDraftMap[r.id]) || 0);
+                        const novRow = novemberSnapshot.rowsById[r.id];
+                        const novCurDef = novRow ? novRow.curDeficit : 0;
+                        const totalEndNov = preNovVal + novCurDef;
+                        return (
+                          <tr key={r.id} className="hover:bg-slate-50">
+                            <td className="py-2 px-3 font-mono font-bold text-emerald-800 whitespace-nowrap">
+                              {r.houseNumber}
+                            </td>
+                            <td className="py-2 px-3">
+                              <div className="font-bold text-slate-800">{getResidentNameByHouse(r.houseNumber, r.name)}</div>
+                              <div className="text-[10px] text-slate-400">{r.statusRumah}</div>
+                            </td>
+                            <td className="py-2 px-3 text-right">
+                              <input
+                                type="number"
+                                min={0}
+                                step={500}
+                                value={preNovVal}
+                                onChange={(e) => {
+                                  const v = Math.max(0, Number(e.target.value) || 0);
+                                  setPreNovDraftMap((prev) => ({ ...prev, [r.id]: v }));
+                                }}
+                                className="w-28 px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-right font-bold text-rose-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                              />
+                            </td>
+                            <td className="py-2 px-3 text-right font-semibold text-amber-700">
+                              Rp {novCurDef.toLocaleString('id-ID')}
+                            </td>
+                            <td className="py-2 px-3 text-right font-black text-slate-900">
+                              Rp {totalEndNov.toLocaleString('id-ID')}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="text-xs text-slate-600">
+                  Total Kekurangan Sebelum Nov:{' '}
+                  <strong className="text-rose-700">
+                    Rp{' '}
+                    {Object.values(preNovDraftMap)
+                      .reduce((acc, v) => acc + (Number(v) || 0), 0)
+                      .toLocaleString('id-ID')}
+                  </strong>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsPreNovModalOpen(false)}
+                    className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold rounded-xl"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingPreNov}
+                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black rounded-xl shadow-md flex items-center gap-1.5"
+                  >
+                    <RefreshCw size={14} className={isSavingPreNov ? 'animate-spin' : ''} />
+                    <span>{isSavingPreNov ? 'Menyinkronkan...' : 'Simpan & Sinkronkan ke Firebase'}</span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>

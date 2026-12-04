@@ -70,6 +70,7 @@ export const DataWargaView: React.FC = () => {
   const [formFamily, setFormFamily] = useState<number>(3);
   const [formUnpaidMonths, setFormUnpaidMonths] = useState<number>(0);
   const [formUnpaidMonthNames, setFormUnpaidMonthNames] = useState<string>('');
+  const [formPreNovJimpitanDeficit, setFormPreNovJimpitanDeficit] = useState<number>(0);
   const [formPrevJimpitanDeficit, setFormPrevJimpitanDeficit] = useState<number>(0);
   const [formJimpitanPaid, setFormJimpitanPaid] = useState<number>(0);
   const [formPoints, setFormPoints] = useState<number>(50);
@@ -243,6 +244,7 @@ export const DataWargaView: React.FC = () => {
     setFormFamily(r.familyMembers || 3);
     setFormUnpaidMonths(r.iuranUnpaidMonths || 0);
     setFormUnpaidMonthNames((r.unpaidMonthNames || []).join(', '));
+    setFormPreNovJimpitanDeficit(r.preNovJimpitanDeficit ?? 0);
     setFormPrevJimpitanDeficit(r.previousMonthsJimpitanDeficit || 0);
     setFormJimpitanPaid(r.jimpitanPaidMonth || 0);
     setFormPoints(r.points || 50);
@@ -274,6 +276,7 @@ export const DataWargaView: React.FC = () => {
           familyMembers: Number(formFamily),
           iuranUnpaidMonths: Number(formUnpaidMonths),
           unpaidMonthNames: formUnpaidMonthNames.split(',').map((s) => s.trim()).filter(Boolean),
+          preNovJimpitanDeficit: Number(formPreNovJimpitanDeficit),
           previousMonthsJimpitanDeficit: Number(formPrevJimpitanDeficit),
           jimpitanPaidMonth: Number(formJimpitanPaid),
           points: Number(formPoints),
@@ -1133,7 +1136,7 @@ export const DataWargaView: React.FC = () => {
                     Master Pengaturan Iuran & Jimpitan (Hak Akses Superadmin)
                   </span>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block font-bold text-slate-700 mb-1">
                         Tunggakan Iuran (Bulan)
@@ -1150,6 +1153,21 @@ export const DataWargaView: React.FC = () => {
 
                     <div>
                       <label className="block font-bold text-slate-700 mb-1">
+                        Kurang Sebelum Nov (s.d Okt)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="500"
+                        value={formPreNovJimpitanDeficit}
+                        onChange={(e) => setFormPreNovJimpitanDeficit(Number(e.target.value))}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-rose-700 focus:ring-2 focus:ring-rose-500"
+                      />
+                      <span className="text-[10px] text-slate-400">Otomatis akumulasi ke Nov &amp; Des</span>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">
                         Akumulasi Defisit Jimpitan (Rp)
                       </label>
                       <input
@@ -1160,7 +1178,7 @@ export const DataWargaView: React.FC = () => {
                         onChange={(e) => setFormPrevJimpitanDeficit(Number(e.target.value))}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-amber-700 focus:ring-2 focus:ring-amber-500"
                       />
-                      <span className="text-[10px] text-slate-400">Tunggakan bulan lalu</span>
+                      <span className="text-[10px] text-slate-400">Total akumulasi s.d. bulan lalu</span>
                     </div>
                   </div>
 

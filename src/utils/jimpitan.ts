@@ -217,9 +217,56 @@ function collectJimpitanPaymentsByMonth(
 }
 
 /**
- * Computes exact month-by-month Jimpitan status across Oktober, November, Desember 2026+
- * using actual jimpitReports & transactions ledger so:
+ * Resolves a resident's pre-November 2026 deficit baseline (s.d. 31 Oktober 2026).
+ * Preserves explicit preNovJimpitanDeficit, seedData pre-Nov baseline, AND any manually
+ * entered pre-Nov deficit stored in warga.previousMonthsJimpitanDeficit without double-rollover.
+ */
+export function resolveResidentPreNovBaseline(
+  resident: Resident,
+  seedRes: Resident | undefined,
+  dailyNov: number,
+  settledNov: number,
+  hasNovReports: boolean,
+  ledgerAlreadyV2Plus = false
+): number {
+  if (resident.preNovJimpitanDeficit !== undefined && resident.preNovJimpitanDeficit !== null) {
+    return Math.max(0, Number(resident.preNovJimpitanDeficit) || 0);
+  }
+
+  const seedPrev = Math.max(0, Number(seedRes?.previousMonthsJimpitanDeficit) || 0);
+  const storedPrev =
+    resident.previousMonthsJimpitanDeficit !== undefined && resident.previousMonthsJimpitanDeficit !== null
+      ? Math.max(0, Number(resident.previousMonthsJimpitanDeficit) || 0)
+      : undefined;
+
+  if (!hasNovReports) {
+    return storedPrev !== undefined ? storedPrev : seedPrev;
+  }
+
+  const target = getResidentJimpitanTarget(resident);
+  if (target === 0) {
+    return storedPrev !== undefined ? Math.max(seedPrev, storedPrev) : seedPrev;
+  }
+
+  // Compute net November shortfall assuming 0 pre-Nov carryover
+  const novShortfallOnly = Math.max(0, target - (dailyNov + settledNov));
+  if (storedPrev !== undefined && storedPrev > novShortfallOnly) {
+    const impliedExtra = storedPrev - novShortfallOnly;
+    // Guard against legacy double-rollover (exact 2x Nov shortfall when seedPrev was 0) before v2 cleanup ran
+    if (!ledgerAlreadyV2Plus && seedPrev === 0 && novShortfallOnly > 0 && storedPrev === novShortfallOnly * 2) {
+      return 0;
+    }
+    return Math.max(seedPrev, impliedExtra);
+  }
+
+  return seedPrev;
+}
+
+/**
+ * Computes exact month-by-month Jimpitan status across <= Okt, Nov, Des 2026+
+ * using actual jimpitReports, transactions, and preNovJimpitanDeficit so:
  * - Selecting ANY period in JimpitanView displays accurate metrics strictly for that month
+ * - Pre-November inputs (s.d. 31 Okt 2026) properly accumulate into Nov & Dec Akumulasi Lalu
  * - Akumulasi Lalu reflects exact shortfall through the last day of previous month (e.g. 30 Nov)
  * - Current month (Desember) reflects all daily entries + surplus settlements from Dec 1+
  */
@@ -229,44 +276,60 @@ export function computeMonthlyJimpitanSnapshot(
   transactions: Transaction[],
   selectedMonthKey: string,
   currentMonthKey: string,
-  options?: { preferStoredForCurrentMonth?: boolean }
+  options?: { preferStoredForCurrentMonth?: boolean; ledgerAlreadyV2Plus?: boolean }
 ): MonthlyJimpitanSnapshot {
-  const wajibResidents = residents.filter((r) => getResidentJimpitanTarget(r) > 0);
   const { dailyByMonth, settlementByMonth, sortedMonths } = collectJimpitanPaymentsByMonth(
     residents,
     jimpitReports,
     transactions
   );
 
-  const hasOctReports = Boolean(dailyByMonth['2026-10'] && Object.keys(dailyByMonth['2026-10']).length > 0);
+  const hasOctDailyReports = Boolean(dailyByMonth['2026-10'] && Object.keys(dailyByMonth['2026-10']).length > 0);
   const hasNovReports = Boolean(
     (dailyByMonth['2026-11'] && Object.keys(dailyByMonth['2026-11']).length > 0) ||
       (settlementByMonth['2026-11'] && Object.keys(settlementByMonth['2026-11']).length > 0)
   );
 
-  const ledgerMonths = Array.from(new Set([...sortedMonths, '2026-10', '2026-11', currentMonthKey, selectedMonthKey])).sort();
+  const ledgerMonths = Array.from(
+    new Set([...sortedMonths, '2026-10', '2026-11', currentMonthKey, selectedMonthKey])
+  ).sort();
 
   const rows: ResidentMonthlyJimpitanRow[] = [];
   const rowsById: Record<string, ResidentMonthlyJimpitanRow> = {};
 
-  for (const r of wajibResidents) {
+  for (const r of residents) {
     const hKey = normalizeHouseKey(r.houseNumber);
     const target = getResidentJimpitanTarget(r);
     const seedRes = initialResidents.find(
       (s) => s.id === r.id || normalizeHouseKey(s.houseNumber) === hKey
     );
 
-    let carryOver = seedRes?.previousMonthsJimpitanDeficit || 0;
+    const preNovBaseline = resolveResidentPreNovBaseline(
+      r,
+      seedRes,
+      dailyByMonth['2026-11']?.[hKey] || 0,
+      settlementByMonth['2026-11']?.[hKey] || 0,
+      hasNovReports,
+      options?.ledgerAlreadyV2Plus
+    );
+
+    let carryOver = preNovBaseline;
     let resolvedPaid = 0;
     let resolvedPrev = 0;
     let resolvedCurDeficit = 0;
 
-    if (selectedMonthKey <= '2026-10' && !hasOctReports) {
-      resolvedPrev = seedRes?.previousMonthsJimpitanDeficit || 0;
-      resolvedPaid = seedRes?.jimpitanPaidMonth ?? target;
+    if (selectedMonthKey <= '2026-10' && !hasOctDailyReports && !(dailyByMonth[selectedMonthKey] && Object.keys(dailyByMonth[selectedMonthKey]).length > 0)) {
+      const settledPre = settlementByMonth[selectedMonthKey]?.[hKey] || 0;
+      const deductPre = Math.min(carryOver, settledPre);
+      resolvedPrev = carryOver - deductPre;
+      const surplusPre = settledPre - deductPre;
+      resolvedPaid = (selectedMonthKey === '2026-10' ? (seedRes?.jimpitanPaidMonth ?? target) : 0) + surplusPre;
       resolvedCurDeficit = target > 0 ? Math.max(0, target - resolvedPaid) : 0;
     } else if (selectedMonthKey === currentMonthKey && !hasNovReports && options?.preferStoredForCurrentMonth) {
-      resolvedPrev = r.previousMonthsJimpitanDeficit || 0;
+      resolvedPrev =
+        r.previousMonthsJimpitanDeficit !== undefined
+          ? Math.max(0, Number(r.previousMonthsJimpitanDeficit) || 0)
+          : preNovBaseline;
       const dailyCur = dailyByMonth[currentMonthKey]?.[hKey] || 0;
       const settledCur = settlementByMonth[currentMonthKey]?.[hKey] || 0;
       const ledgerCur = dailyCur + (settledCur > 0 && resolvedPrev === 0 ? settledCur : 0);
@@ -274,22 +337,36 @@ export function computeMonthlyJimpitanSnapshot(
       resolvedCurDeficit = target > 0 ? Math.max(0, target - resolvedPaid) : 0;
     } else {
       for (const mKey of ledgerMonths) {
-        if (mKey <= '2026-10' && !hasOctReports) continue;
-
-        const prevAtStart = carryOver;
+        const hasDailyInM = Boolean(dailyByMonth[mKey] && Object.keys(dailyByMonth[mKey]).length > 0);
         const dailyInM = dailyByMonth[mKey]?.[hKey] || 0;
         const settledInM = settlementByMonth[mKey]?.[hKey] || 0;
 
+        // Months before Nov 2026 (Oktober & earlier) without full daily reports:
+        // carryOver already holds preNovBaseline; still apply any settlements recorded in that month!
+        if (mKey <= '2026-10' && !hasDailyInM) {
+          const deductPre = Math.min(carryOver, settledInM);
+          const prevAfterPre = carryOver - deductPre;
+          carryOver = prevAfterPre;
+          if (mKey === selectedMonthKey) {
+            resolvedPrev = prevAfterPre;
+            resolvedPaid = (mKey === '2026-10' ? (seedRes?.jimpitanPaidMonth ?? target) : 0) + (settledInM - deductPre);
+            resolvedCurDeficit = target > 0 ? Math.max(0, target - resolvedPaid) : 0;
+            break;
+          }
+          continue;
+        }
+
+        const prevAtStart = carryOver;
         const deductPrev = Math.min(prevAtStart, settledInM);
         const prevAfterSettlement = prevAtStart - deductPrev;
         const surplusForMonth = settledInM - deductPrev;
         let paidInM = dailyInM + surplusForMonth;
 
-        // If Superadmin manually adjusted live resident fields after cloud rollover repair
+        // If Superadmin adjusted live resident fields for current month
         if (options?.preferStoredForCurrentMonth && mKey === currentMonthKey) {
           const effectivePrev =
             r.previousMonthsJimpitanDeficit !== undefined
-              ? r.previousMonthsJimpitanDeficit
+              ? Math.max(0, Number(r.previousMonthsJimpitanDeficit) || 0)
               : prevAfterSettlement;
           paidInM = Math.max(paidInM, r.jimpitanPaidMonth || 0);
           resolvedPrev = effectivePrev;
@@ -311,6 +388,11 @@ export function computeMonthlyJimpitanSnapshot(
       }
     }
 
+    // Include obliged residents PLUS any house carrying pre-Nov/prior deficit or monthly payments
+    if (target === 0 && resolvedPrev === 0 && resolvedPaid === 0) {
+      continue;
+    }
+
     const totalDeficit = resolvedCurDeficit + resolvedPrev;
     const row: ResidentMonthlyJimpitanRow = {
       resident: r,
@@ -319,14 +401,14 @@ export function computeMonthlyJimpitanSnapshot(
       curDeficit: resolvedCurDeficit,
       prevDeficit: resolvedPrev,
       totalDeficit,
-      isLunas: resolvedCurDeficit === 0 && target > 0
+      isLunas: totalDeficit === 0 && (target > 0 || resolvedPrev === 0)
     };
     rows.push(row);
     rowsById[r.id] = row;
   }
 
   const totalResidentsCount = rows.length;
-  const lunasCount = rows.filter((row) => row.paid >= row.target && row.target > 0).length;
+  const lunasCount = rows.filter((row) => row.totalDeficit === 0).length;
   const totalJimpitanBulanIni = rows.reduce((acc, row) => acc + row.paid, 0);
   const totalTargetBulanan = rows.reduce((acc, row) => acc + row.target, 0);
   const totalDefisitBulanIni = rows.reduce((acc, row) => acc + row.curDeficit, 0);
@@ -339,10 +421,11 @@ export function computeMonthlyJimpitanSnapshot(
 
   const blockStats = (['A', 'B', 'C'] as const).map((blk) => {
     const blkRows = rows.filter((row) => row.resident.block === blk);
-    const count = blkRows.length;
+    const obligedBlkRows = blkRows.filter((row) => row.target > 0);
+    const count = obligedBlkRows.length;
     const target = blkRows.reduce((acc, row) => acc + row.target, 0);
     const collected = blkRows.reduce((acc, row) => acc + row.paid, 0);
-    const lunas = blkRows.filter((row) => row.paid >= row.target && row.target > 0).length;
+    const lunas = obligedBlkRows.filter((row) => row.totalDeficit === 0).length;
     const percent = target > 0 ? Math.min(100, Math.round((collected / target) * 100)) : 0;
     return {
       block: blk,
@@ -374,7 +457,7 @@ export function computeMonthlyJimpitanSnapshot(
 }
 
 /**
- * Reconciles live resident fields (jimpitanPaidMonth & previousMonthsJimpitanDeficit)
+ * Reconciles live resident fields (preNovJimpitanDeficit, jimpitanPaidMonth & previousMonthsJimpitanDeficit)
  * from the active month's ledger so Dashboard, DataWarga, PayModal, and Firestore
  * stay 100% synchronized with JimpitanView.
  */
@@ -383,7 +466,7 @@ export function buildReconciledResidentsJimpitan(
   jimpitReports: JimpitDailyReport[],
   transactions: Transaction[],
   currentMonthKey: string,
-  options: { rebuildPrevDeficitFromLedger: boolean }
+  options: { rebuildPrevDeficitFromLedger: boolean; ledgerAlreadyV2Plus?: boolean }
 ): { updatedResidents: Resident[]; modified: Resident[]; changed: boolean } {
   const { dailyByMonth, settlementByMonth } = collectJimpitanPaymentsByMonth(
     residents,
@@ -401,20 +484,51 @@ export function buildReconciledResidentsJimpitan(
     transactions,
     currentMonthKey,
     currentMonthKey,
-    { preferStoredForCurrentMonth: !options.rebuildPrevDeficitFromLedger }
+    {
+      preferStoredForCurrentMonth: !options.rebuildPrevDeficitFromLedger,
+      ledgerAlreadyV2Plus: options.ledgerAlreadyV2Plus
+    }
   );
 
   const modified: Resident[] = [];
   let changed = false;
 
   const updatedResidents = residents.map((r) => {
+    const hKey = normalizeHouseKey(r.houseNumber);
+    const seedRes = initialResidents.find(
+      (s) => s.id === r.id || normalizeHouseKey(s.houseNumber) === hKey
+    );
+    const resolvedPreNov = resolveResidentPreNovBaseline(
+      r,
+      seedRes,
+      dailyByMonth['2026-11']?.[hKey] || 0,
+      settlementByMonth['2026-11']?.[hKey] || 0,
+      hasNovReports,
+      options.ledgerAlreadyV2Plus
+    );
+
     const row = snapshot.rowsById[r.id];
     const target = getResidentJimpitanTarget(r);
 
-    // Non-wajib residents: keep currentMonth paid at 0 unless explicitly collected
+    // Non-wajib residents with 0 arrears: keep currentMonth paid at 0, preserve preNov baseline
     if (!row || target === 0) {
-      if ((r.jimpitanPaidMonth || 0) !== 0 && options.rebuildPrevDeficitFromLedger) {
-        const nextR = { ...r, jimpitanPaidMonth: 0 };
+      const nextPaidNonWajib = row ? row.paid : 0;
+      const nextPrevNonWajib = options.rebuildPrevDeficitFromLedger
+        ? (row ? row.prevDeficit : resolvedPreNov)
+        : (r.previousMonthsJimpitanDeficit ?? resolvedPreNov);
+      if (
+        nextPaidNonWajib !== (r.jimpitanPaidMonth || 0) ||
+        nextPrevNonWajib !== (r.previousMonthsJimpitanDeficit || 0) ||
+        (r.preNovJimpitanDeficit === undefined && resolvedPreNov > 0)
+      ) {
+        const nextR: Resident = {
+          ...r,
+          jimpitanPaidMonth: nextPaidNonWajib,
+          previousMonthsJimpitanDeficit: nextPrevNonWajib,
+          ...(r.preNovJimpitanDeficit !== undefined || resolvedPreNov > 0
+            ? { preNovJimpitanDeficit: r.preNovJimpitanDeficit ?? resolvedPreNov }
+            : {})
+        };
         modified.push(nextR);
         changed = true;
         return nextR;
@@ -429,25 +543,23 @@ export function buildReconciledResidentsJimpitan(
       if (hasNovReports) {
         nextPrev = row.prevDeficit;
       } else {
-        // Fallback safety: cap against double-rollover inflation (> octBaseline + 1 month target)
-        const seedRes = initialResidents.find(
-          (s) => s.id === r.id || normalizeHouseKey(s.houseNumber) === normalizeHouseKey(r.houseNumber)
-        );
-        const maxPossiblePrev = (seedRes?.previousMonthsJimpitanDeficit || 0) + target;
-        if (nextPrev > maxPossiblePrev) {
-          nextPrev = maxPossiblePrev;
-        }
+        nextPrev = Math.max(resolvedPreNov, r.previousMonthsJimpitanDeficit ?? resolvedPreNov);
       }
     }
 
+    const shouldAttachPreNov = r.preNovJimpitanDeficit === undefined && resolvedPreNov > 0;
     if (
       nextPaid !== (r.jimpitanPaidMonth || 0) ||
-      nextPrev !== (r.previousMonthsJimpitanDeficit || 0)
+      nextPrev !== (r.previousMonthsJimpitanDeficit || 0) ||
+      shouldAttachPreNov
     ) {
       const nextR: Resident = {
         ...r,
         jimpitanPaidMonth: nextPaid,
-        previousMonthsJimpitanDeficit: nextPrev
+        previousMonthsJimpitanDeficit: nextPrev,
+        ...(r.preNovJimpitanDeficit !== undefined || resolvedPreNov > 0
+          ? { preNovJimpitanDeficit: r.preNovJimpitanDeficit ?? resolvedPreNov }
+          : {})
       };
       modified.push(nextR);
       changed = true;
