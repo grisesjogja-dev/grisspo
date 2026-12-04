@@ -680,9 +680,8 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
     if (!target) return;
     setSelectedResidentForPay(target);
     const resTarget = getResidentJimpitanTarget(target);
-    const curDef = resTarget > 0 ? Math.max(0, resTarget - (target.jimpitanPaidMonth || 0)) : 0;
     const prevDef = target.previousMonthsJimpitanDeficit || 0;
-    const totalDef = curDef + prevDef;
+    const totalDef = prevDef;
     setPayAmountInput(totalDef > 0 ? totalDef : (resTarget || 15000));
     setPayNotes(`Pelunasan kekurangan jimpitan ${selectedMonth}`);
     setPaySuccessReceipt(null);
@@ -694,9 +693,8 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
     if (!target) return;
     setSelectedResidentForPay(target);
     const resTarget = getResidentJimpitanTarget(target);
-    const curDef = resTarget > 0 ? Math.max(0, resTarget - (target.jimpitanPaidMonth || 0)) : 0;
     const prevDef = target.previousMonthsJimpitanDeficit || 0;
-    const totalDef = curDef + prevDef;
+    const totalDef = prevDef;
     setPayAmountInput(totalDef > 0 ? totalDef : (resTarget || 15000));
   };
 
@@ -2012,7 +2010,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
                 Rp {totalAkumulasiDefisit.toLocaleString('id-ID')}
               </div>
               <p className="text-[11px] text-amber-700 mt-0.5">
-                Bulan Ini: Rp {totalDefisitBulanIni.toLocaleString('id-ID')} &bull; Lalu (s.d {monthlySnapshot.prevEndDateLabel}): Rp {totalAkumulasiLalu.toLocaleString('id-ID')}
+                Akumulasi s.d {monthlySnapshot.prevEndDateLabel} (tidak termasuk kurang bulan berjalan: Rp {totalDefisitBulanIni.toLocaleString('id-ID')})
               </p>
             </div>
 
@@ -2146,7 +2144,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
                   Data Lengkap {filteredMonthlyRows.length} Rumah (Periode: {selectedMonth})
                 </h4>
                 <p className="text-[11px] text-slate-500">
-                  Akumulasi Lalu merupakan total kekurangan s.d <strong>{monthlySnapshot.prevEndDateLabel}</strong> (sebelum periode {selectedMonth}).
+                  Total Tunggakan dihitung dari Akumulasi Lalu s.d <strong>{monthlySnapshot.prevEndDateLabel}</strong> (tidak termasuk kekurangan bulan berjalan).
                 </p>
               </div>
               <span className="text-xs text-amber-800 bg-amber-100 px-3 py-1 rounded-full font-bold">
@@ -2645,10 +2643,8 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     >
                       {payEligibleResidents.map((r) => {
-                        const resTarget = getResidentJimpitanTarget(r);
-                        const cur = resTarget > 0 ? Math.max(0, resTarget - (r.jimpitanPaidMonth || 0)) : 0;
                         const prev = r.previousMonthsJimpitanDeficit || 0;
-                        const tot = cur + prev;
+                        const tot = prev;
                         return (
                           <option key={r.id} value={r.id}>
                             {r.houseNumber} - {r.name} {tot > 0 ? `(Tunggakan: Rp ${tot.toLocaleString('id-ID')})` : '(Lunas)'}
@@ -2664,7 +2660,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
                     const paid = selectedResidentForPay.jimpitanPaidMonth || 0;
                     const curDef = Math.max(0, resTarget - paid);
                     const prevDef = selectedResidentForPay.previousMonthsJimpitanDeficit || 0;
-                    const totDef = curDef + prevDef;
+                    const totDef = prevDef;
 
                     return (
                       <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 space-y-1.5">
@@ -2679,7 +2675,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
                           <span className="font-bold text-emerald-600">Rp {paid.toLocaleString('id-ID')}</span>
                         </div>
                         <div className="flex justify-between items-center">
-                          <span className="text-slate-500">Kurang Bulan Berjalan:</span>
+                          <span className="text-slate-500">Kurang Bulan Berjalan (Non-Tunggakan):</span>
                           <span className="font-bold text-amber-600">Rp {curDef.toLocaleString('id-ID')}</span>
                         </div>
                         <div className="flex justify-between items-center">
@@ -2687,7 +2683,7 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
                           <span className="font-bold text-rose-600">Rp {prevDef.toLocaleString('id-ID')}</span>
                         </div>
                         <div className="flex justify-between items-center pt-2 border-t border-slate-200">
-                          <span className="font-bold text-slate-900">Total Akumulasi Tunggakan:</span>
+                          <span className="font-bold text-slate-900">Total Tunggakan:</span>
                           <span className="text-base font-black text-red-600">
                             Rp {totDef.toLocaleString('id-ID')}
                           </span>
@@ -2727,10 +2723,8 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
                         </button>
                       ))}
                       {(() => {
-                        const resTarget = getResidentJimpitanTarget(selectedResidentForPay);
-                        const cur = Math.max(0, resTarget - (selectedResidentForPay.jimpitanPaidMonth || 0));
                         const prev = selectedResidentForPay.previousMonthsJimpitanDeficit || 0;
-                        const tot = cur + prev;
+                        const tot = prev;
                         if (tot > 0) {
                           return (
                             <button

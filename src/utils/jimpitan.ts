@@ -393,7 +393,8 @@ export function computeMonthlyJimpitanSnapshot(
       continue;
     }
 
-    const totalDeficit = resolvedCurDeficit + resolvedPrev;
+    // Total Tunggakan does NOT include the current month's ongoing jimpitan shortfall (curDeficit)
+    const totalDeficit = resolvedPrev;
     const row: ResidentMonthlyJimpitanRow = {
       resident: r,
       target,
@@ -413,7 +414,7 @@ export function computeMonthlyJimpitanSnapshot(
   const totalTargetBulanan = rows.reduce((acc, row) => acc + row.target, 0);
   const totalDefisitBulanIni = rows.reduce((acc, row) => acc + row.curDeficit, 0);
   const totalAkumulasiLalu = rows.reduce((acc, row) => acc + row.prevDeficit, 0);
-  const totalAkumulasiDefisit = totalDefisitBulanIni + totalAkumulasiLalu;
+  const totalAkumulasiDefisit = totalAkumulasiLalu;
   const monthlyAchievementPercent =
     totalTargetBulanan > 0
       ? Math.min(100, Math.round((totalJimpitanBulanIni / totalTargetBulanan) * 100))

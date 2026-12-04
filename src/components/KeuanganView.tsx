@@ -320,9 +320,8 @@ export const KeuanganView: React.FC = () => {
     const bulananCount = obliged.filter((r) => r.statusRumah === 'DI HUNI PEMILIK (JIMPIT BULANAN)').length;
     const totalTargetBulan = obliged.reduce((acc, r) => acc + getResidentJimpitanTarget(r), 0);
     const totalTerkumpulBulan = obliged.reduce((acc, r) => acc + (r.jimpitanPaidMonth || 0), 0);
-    const totalPiutangBulan = obliged.reduce((acc, r) => {
-      const target = getResidentJimpitanTarget(r);
-      return acc + Math.max(0, target - (r.jimpitanPaidMonth || 0)) + (r.previousMonthsJimpitanDeficit || 0);
+    const totalPiutangBulan = residents.reduce((acc, r) => {
+      return acc + (r.previousMonthsJimpitanDeficit || 0);
     }, 0);
 
     const totalPemasukanJimpitanKas = transactions
@@ -559,7 +558,7 @@ export const KeuanganView: React.FC = () => {
             </span>
           </div>
           <div className="bg-white px-3 py-2.5 rounded-xl border border-rose-200">
-            <span className="text-[10px] font-bold text-rose-700 block">Sisa Tagihan Warga</span>
+            <span className="text-[10px] font-bold text-rose-700 block">Total Tunggakan Jimpitan</span>
             <span className="text-xs sm:text-sm font-black text-rose-600">
               Rp {jimpitanFinanceSummary.totalPiutangBulan.toLocaleString('id-ID')}
             </span>
@@ -1240,10 +1239,10 @@ export const KeuanganView: React.FC = () => {
                 )}
                 {trxCategory === 'Pemasukan Jimpitan Bulanan' && matchedJimpitAddResident && (() => {
                   const resTarget = getResidentJimpitanTarget(matchedJimpitAddResident);
-                  const deficit = (resTarget > 0 ? Math.max(0, resTarget - (matchedJimpitAddResident.jimpitanPaidMonth || 0)) : 0) + (matchedJimpitAddResident.previousMonthsJimpitanDeficit || 0);
+                  const deficit = matchedJimpitAddResident.previousMonthsJimpitanDeficit || 0;
                   return (
                     <p className="text-[11px] text-teal-800 bg-teal-50 p-2 rounded-lg mt-1 border border-teal-200">
-                      Terdeteksi: <strong>{matchedJimpitAddResident.name} ({matchedJimpitAddResident.houseNumber})</strong> &bull; Tarif Jimpitan: <strong>Rp {resTarget.toLocaleString('id-ID')}/bln</strong> &bull; Sisa Tagihan: <strong>Rp {deficit.toLocaleString('id-ID')}</strong>
+                      Terdeteksi: <strong>{matchedJimpitAddResident.name} ({matchedJimpitAddResident.houseNumber})</strong> &bull; Tarif Jimpitan: <strong>Rp {resTarget.toLocaleString('id-ID')}/bln</strong> &bull; Total Tunggakan: <strong>Rp {deficit.toLocaleString('id-ID')}</strong>
                     </p>
                   );
                 })()}

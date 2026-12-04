@@ -241,8 +241,8 @@ export function exportJimpitanReportToExcel(
           paid,
           curDeficit,
           prevDeficit,
-          totalDeficit: curDeficit + prevDeficit,
-          isLunas: curDeficit === 0 && target > 0
+          totalDeficit: prevDeficit,
+          isLunas: prevDeficit === 0 && (target > 0 || prevDeficit === 0)
         };
       });
 
@@ -264,10 +264,10 @@ export function exportJimpitanReportToExcel(
       [`Akumulasi Lalu s.d ${prevEndLabel} (Rp)`]: prevDeficit,
       'Total Tunggakan (Rp)': totalDeficit,
       'Status Jimpitan':
-        target === 0
+        target === 0 && totalDeficit === 0
           ? 'Non-Wajib Jimpit (Rp 0)'
           : totalDeficit === 0
-          ? `LUNAS (Rp ${target.toLocaleString('id-ID')})`
+          ? 'LUNAS'
           : `TUNGGAKAN Rp ${totalDeficit.toLocaleString('id-ID')}`
     };
   });
@@ -451,18 +451,18 @@ export function exportMonthlyJimpitanToPDF(
           paid,
           curDeficit,
           prevDeficit,
-          totalDeficit: curDeficit + prevDeficit,
-          isLunas: curDeficit === 0 && target > 0
+          totalDeficit: prevDeficit,
+          isLunas: prevDeficit === 0 && (target > 0 || prevDeficit === 0)
         };
       });
 
   const totalResidents = snapshot ? snapshot.totalResidentsCount : rows.length;
-  const lunasCount = snapshot ? snapshot.lunasCount : rows.filter((row) => row.paid >= row.target && row.target > 0).length;
+  const lunasCount = snapshot ? snapshot.lunasCount : rows.filter((row) => row.totalDeficit === 0).length;
   const totalTerkumpul = snapshot ? snapshot.totalJimpitanBulanIni : rows.reduce((acc, row) => acc + row.paid, 0);
   const totalTarget = snapshot ? snapshot.totalTargetBulanan : rows.reduce((acc, row) => acc + row.target, 0);
   const totalCurDeficit = snapshot ? snapshot.totalDefisitBulanIni : rows.reduce((acc, row) => acc + row.curDeficit, 0);
   const totalPrevDeficit = snapshot ? snapshot.totalAkumulasiLalu : rows.reduce((acc, row) => acc + row.prevDeficit, 0);
-  const totalAkumulasiTunggakan = snapshot ? snapshot.totalAkumulasiDefisit : totalCurDeficit + totalPrevDeficit;
+  const totalAkumulasiTunggakan = snapshot ? snapshot.totalAkumulasiDefisit : totalPrevDeficit;
   const prevEndLabel = snapshot?.prevEndDateLabel || 'Bulan Lalu';
 
   // Header Banner
@@ -506,7 +506,7 @@ export function exportMonthlyJimpitanToPDF(
   doc.text(`Rp ${totalAkumulasiTunggakan.toLocaleString('id-ID')}`, 79, y + 11.5);
   doc.setFontSize(6.5);
   doc.setFont('helvetica', 'normal');
-  doc.text(`Bln Ini: ${totalCurDeficit.toLocaleString('id-ID')} | Lalu: ${totalPrevDeficit.toLocaleString('id-ID')}`, 79, y + 15.2);
+  doc.text(`Tdk termasuk bln ini (${totalCurDeficit.toLocaleString('id-ID')})`, 79, y + 15.2);
 
   // Box 3: Capaian & Status
   doc.setFillColor(239, 246, 255);
@@ -580,7 +580,7 @@ export function exportMonthlyJimpitanToPDF(
     doc.text(`${prevDeficit.toLocaleString('id-ID')}`, 155, y);
 
     doc.setFont('helvetica', 'bold');
-    if (resTarget === 0) {
+    if (resTarget === 0 && totalDeficit === 0) {
       doc.setTextColor(100, 116, 139);
       doc.text('NON-WAJIB', 194, y, { align: 'right' });
     } else if (totalDeficit === 0) {

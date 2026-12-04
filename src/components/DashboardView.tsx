@@ -185,7 +185,7 @@ export const DashboardView: React.FC = () => {
   const userJimpitanTarget = currentResidentRecord ? getResidentJimpitanTarget(currentResidentRecord) : 15000;
   const userCurrentMonthJimpitanDeficit = userJimpitanTarget > 0 ? Math.max(0, userJimpitanTarget - userJimpitanPaid) : 0;
   const userPrevMonthJimpitanDeficit = currentResidentRecord?.previousMonthsJimpitanDeficit || 0;
-  const userTotalJimpitanDeficit = userCurrentMonthJimpitanDeficit + userPrevMonthJimpitanDeficit;
+  const userTotalJimpitanDeficit = userPrevMonthJimpitanDeficit;
 
   // Total kekurangan iuran bulanan + sampah: Berdasarkan jenis iuran warga masing-masing
   const userUnpaidMonthsCount = currentResidentRecord?.iuranUnpaidMonths ?? (currentResidentRecord?.monthlyIuranPaid ? 0 : 1);
@@ -193,14 +193,9 @@ export const DashboardView: React.FC = () => {
   const userTotalIuranSampahDeficit = userUnpaidMonthsCount * userMonthlyFee;
   const userUnpaidMonthNames = currentResidentRecord?.unpaidMonthNames || [];
 
-  // Paguyuban overall totals (for Bendahara & Superadmin view)
+  // Paguyuban overall totals (for Bendahara & Superadmin view) — excludes current month ongoing jimpitan shortfall
   const totalPaguyubanJimpitanDeficit = useMemo(() => {
-    return residents.reduce((acc, r) => {
-      const target = getResidentJimpitanTarget(r);
-      const cur = target > 0 ? Math.max(0, target - (r.jimpitanPaidMonth || 0)) : 0;
-      const prev = r.previousMonthsJimpitanDeficit || 0;
-      return acc + cur + prev;
-    }, 0);
+    return residents.reduce((acc, r) => acc + (r.previousMonthsJimpitanDeficit || 0), 0);
   }, [residents]);
 
   const totalPaguyubanIuranSampahDeficit = useMemo(() => {

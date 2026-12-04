@@ -765,9 +765,7 @@ export const DataWargaView: React.FC = () => {
                       const unpaid = r.iuranUnpaidMonths || 0;
                       const arrearsNominal = unpaid * fee;
                       const isJimpitBulanan = r.statusRumah === 'DI HUNI PEMILIK (JIMPIT BULANAN)';
-                      const jTarget = getResidentJimpitanTarget(r);
-                      const jPaid = r.jimpitanPaidMonth || 0;
-                      const jDeficit = (jTarget > 0 ? Math.max(0, jTarget - jPaid) : 0) + (r.previousMonthsJimpitanDeficit || 0);
+                      const jDeficit = r.previousMonthsJimpitanDeficit || 0;
                       return (
                         <div className="space-y-1">
                           <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border ${payInfo.badge}`}>
