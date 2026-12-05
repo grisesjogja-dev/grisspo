@@ -923,7 +923,7 @@ export const DataWargaView: React.FC = () => {
                   </td>
                   <td className="py-3 px-4">
                     <span className="capitalize font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded text-[11px]">
-                      {r.role}
+                      {r.role.replace(/_/g, ' ')}
                     </span>
                   </td>
                   <td className="py-3 px-4 text-center font-black text-amber-600">
@@ -1194,6 +1194,8 @@ export const DataWargaView: React.FC = () => {
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-semibold"
                   >
                     <option value="warga">Warga</option>
+                    <option value="ketua">Ketua Paguyuban</option>
+                    <option value="wakil_ketua">Wakil Ketua (Bpk. Waluyo - A 13)</option>
                     <option value="sekretaris">Sekretaris (Bpk. Asrofi - B 08)</option>
                     <option value="bendahara1">Bendahara 1 (Bpk. Ahmad - B 02)</option>
                     <option value="bendahara2">Bendahara 2 (Bpk. Robi - C 15)</option>

@@ -8,6 +8,7 @@ import {
   AttendanceSession
 } from '../types';
 import { DetailToggle } from './DetailToggle';
+import { permissions } from '../utils/security';
 import confetti from 'canvas-confetti';
 import {
   FileText,
@@ -55,8 +56,12 @@ export const NotulenDanAbsensiView: React.FC = () => {
   const currentUser = authUser || defaultGuestUser;
 
   const isSuperadmin = currentUser.role === 'superadmin';
+  const canWriteNotulen = permissions.canWriteNotulen(currentUser);
   const isPengurus = [
     'superadmin',
+    'ketua',
+    'wakil_ketua',
+    'sekretaris',
     'bendahara1',
     'bendahara2',
     'admin_inventaris'
@@ -124,6 +129,10 @@ export const NotulenDanAbsensiView: React.FC = () => {
   }, [meetingNotes, statusFilter, searchNotulen]);
 
   const handleOpenAddNotulen = () => {
+    if (!canWriteNotulen) {
+      alert('Akses Ditolak: Hak akses menulis notulen hanya dimiliki oleh Superadmin, Ketua, Sekretaris, dan Wakil Ketua.');
+      return;
+    }
     setEditingNote(null);
     setNoteFormDate(getLocalDateString());
     setNoteFormTitle('');
@@ -134,6 +143,10 @@ export const NotulenDanAbsensiView: React.FC = () => {
   };
 
   const handleOpenEditNotulen = (note: MeetingNote) => {
+    if (!canWriteNotulen) {
+      alert('Akses Ditolak: Hak akses mengubah notulen hanya dimiliki oleh Superadmin, Ketua, Sekretaris, dan Wakil Ketua.');
+      return;
+    }
     setEditingNote(note);
     setNoteFormDate(note.meetingDate);
     setNoteFormTitle(note.title);
@@ -145,6 +158,10 @@ export const NotulenDanAbsensiView: React.FC = () => {
 
   const handleSaveNotulen = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canWriteNotulen) {
+      alert('Akses Ditolak: Hak akses menulis notulen hanya dimiliki oleh Superadmin, Ketua, Sekretaris, dan Wakil Ketua.');
+      return;
+    }
     if (!noteFormTitle.trim() || !noteFormContent.trim()) {
       alert('Mohon isi judul dan isi notulen!');
       return;
@@ -247,7 +264,7 @@ export const NotulenDanAbsensiView: React.FC = () => {
 
   const handleSaveActivityAttendance = async (type: 'kerjabakti' | 'rapat') => {
     if (!isPengurus) {
-      alert('Akses Ditolak: Hanya Pengurus (Superadmin, Bendahara 1, Bendahara 2, Admin Inventaris) yang berhak mencatat absensi ini.');
+      alert('Akses Ditolak: Hanya Pengurus (Superadmin, Ketua, Wakil Ketua, Sekretaris, Bendahara 1, Bendahara 2, Admin Inventaris) yang berhak mencatat absensi ini.');
       return;
     }
 
@@ -334,6 +351,12 @@ export const NotulenDanAbsensiView: React.FC = () => {
               <Award size={13} className="text-emerald-300" />
               <span>Hadir Rapat Bulanan: +25 Poin</span>
             </span>
+            {canWriteNotulen && (
+              <span className="px-3 py-1.5 rounded-xl bg-emerald-400/20 border border-emerald-300/40 text-emerald-100 font-bold flex items-center gap-1.5">
+                <FileText size={13} className="text-emerald-300" />
+                <span>Hak Akses Menulis Notulen: Aktif</span>
+              </span>
+            )}
             {isPengurus ? (
               <span className="px-3 py-1.5 rounded-xl bg-amber-400/20 border border-amber-300/40 text-amber-200 font-bold flex items-center gap-1.5">
                 <ShieldCheck size={13} className="text-amber-300" />
@@ -483,7 +506,7 @@ export const NotulenDanAbsensiView: React.FC = () => {
                 />
               </div>
 
-              {isPengurus && (
+              {canWriteNotulen && (
                 <button
                   onClick={handleOpenAddNotulen}
                   className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition whitespace-nowrap"
@@ -495,12 +518,22 @@ export const NotulenDanAbsensiView: React.FC = () => {
             </div>
           </div>
 
+          {!canWriteNotulen && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex items-center gap-3 text-xs text-amber-800">
+              <Lock size={16} className="text-amber-600 shrink-0" />
+              <span>
+                <span className="font-bold">Mode Baca Saja:</span> Hak akses menulis dan mengubah notulen rapat hanya dimiliki oleh{' '}
+                <span className="font-bold">Superadmin, Ketua, Sekretaris, dan Wakil Ketua</span>.
+              </span>
+            </div>
+          )}
+
           {/* Notulen List */}
           {filteredNotes.length === 0 ? (
             <div className="bg-white rounded-2xl p-12 text-center border border-slate-200 text-slate-400 space-y-2">
               <FileText size={48} className="mx-auto text-slate-300" />
               <p className="font-bold text-slate-600 text-sm">Belum ada notulen rapat pada filter ini</p>
-              <p className="text-xs">Pengurus dapat menambahkan notulen hasil pertemuan dengan tombol di atas.</p>
+              <p className="text-xs">Superadmin, Ketua, Sekretaris, dan Wakil Ketua dapat menambahkan notulen hasil pertemuan.</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -551,8 +584,8 @@ export const NotulenDanAbsensiView: React.FC = () => {
                         <span className="font-bold text-slate-900">{note.personInCharge}</span>
                       </div>
 
-                      {/* Status Selector for Pengurus */}
-                      {isPengurus && (
+                      {/* Status Selector for Authorized Notulen Writers */}
+                      {canWriteNotulen && (
                         <div className="mt-1 flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
                           <div className="flex items-center gap-1">
                             <span className="text-[10px] text-slate-400 font-medium">Ubah Status:</span>
@@ -718,7 +751,7 @@ export const NotulenDanAbsensiView: React.FC = () => {
               <div>
                 <span className="font-bold">Mode Warga (Hanya Lihat Riwayat):</span> Pencatatan dan checklist kehadiran{' '}
                 {activeTab === 'absensi_kerjabakti' ? 'Kerja Bakti' : 'Rapat Bulanan'} hanya dapat dilakukan oleh Pengurus
-                (Superadmin, Bendahara 1, Bendahara 2, Admin Inventaris).
+                (Superadmin, Ketua, Wakil Ketua, Sekretaris, Bendahara 1, Bendahara 2, Admin Inventaris).
               </div>
             </div>
           )}

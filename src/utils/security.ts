@@ -129,12 +129,28 @@ export function sendAnomalyEmailAlert(trx: Partial<Transaction>, reason: string)
 export const isPengurusRole = (role?: UserRole | null): boolean =>
   Boolean(
     role &&
-      ['superadmin', 'sekretaris', 'bendahara1', 'bendahara2', 'admin_inventaris', 'koordinator_kamtibmas'].includes(role)
+      ['superadmin', 'ketua', 'wakil_ketua', 'sekretaris', 'bendahara1', 'bendahara2', 'admin_inventaris', 'koordinator_kamtibmas'].includes(role)
   );
+
+export const NOTULEN_WRITER_ROLES: UserRole[] = ['superadmin', 'ketua', 'sekretaris', 'wakil_ketua'];
 
 export const permissions = {
   // Resident management: only Superadmin can edit/delete
   canManageResidents: (role: UserRole) => role === 'superadmin',
+
+  // Notulen Rapat: Superadmin, Ketua, Sekretaris, and Wakil Ketua can write/edit/update status
+  canWriteNotulen: (
+    userOrRole?: UserRole | { role?: UserRole | null; houseNumber?: string | null } | null
+  ): boolean => {
+    if (!userOrRole) return false;
+    const role = typeof userOrRole === 'string' ? userOrRole : userOrRole.role;
+    if (role && NOTULEN_WRITER_ROLES.includes(role)) return true;
+    if (typeof userOrRole === 'object' && userOrRole.houseNumber) {
+      const cleanHouse = userOrRole.houseNumber.replace(/\s+/g, '').toUpperCase();
+      if (cleanHouse === 'B24' || cleanHouse === 'B08' || cleanHouse === 'A13') return true;
+    }
+    return false;
+  },
 
   // WhatsApp notification for unpaid iuran: Pengurus only (Superadmin, Sekretaris, Bendahara 1/2, Admin Inventaris)
   canSendIuranWhatsApp: (role?: UserRole | null) => isPengurusRole(role),

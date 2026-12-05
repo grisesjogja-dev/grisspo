@@ -18,7 +18,7 @@ export const initialResidents: Resident[] = [
   { id: 'w-a10', no: 10, name: 'BAPAK ILHAM', houseNumber: 'A 10', block: 'A', statusRumah: 'DI HUNI PEMILIK', role: 'warga', phone: '0812-3456-7810', familyMembers: 2, monthlyIuranPaid: true, iuranUnpaidMonths: 0, unpaidMonthNames: [], jimpitanPaidMonth: 15000, previousMonthsJimpitanDeficit: 0, points: 0 },
   { id: 'w-a11', no: 11, name: 'BAPAK CATUR', houseNumber: 'A 11', block: 'A', statusRumah: 'DI HUNI PEMILIK', role: 'warga', phone: '0812-3456-7811', familyMembers: 4, monthlyIuranPaid: true, iuranUnpaidMonths: 0, unpaidMonthNames: [], jimpitanPaidMonth: 15000, previousMonthsJimpitanDeficit: 0, points: 0 },
   { id: 'w-a12', no: 12, name: 'BAPAK IDHAM', houseNumber: 'A 12', block: 'A', statusRumah: 'KOSONG (MEMBAYAR IURAN)', role: 'warga', phone: '0812-3456-7812', familyMembers: 1, monthlyIuranPaid: true, iuranUnpaidMonths: 0, unpaidMonthNames: [], jimpitanPaidMonth: 12000, previousMonthsJimpitanDeficit: 5000, points: 0 },
-  { id: 'w-a13', no: 13, name: 'BAPAK WALUYO', houseNumber: 'A 13', block: 'A', statusRumah: 'DI HUNI PEMILIK', role: 'warga', phone: '0812-3456-7813', familyMembers: 3, monthlyIuranPaid: true, iuranUnpaidMonths: 0, unpaidMonthNames: [], jimpitanPaidMonth: 15000, previousMonthsJimpitanDeficit: 0, points: 0 },
+  { id: 'w-a13', no: 13, name: 'BAPAK WALUYO', houseNumber: 'A 13', block: 'A', statusRumah: 'DI HUNI PEMILIK', role: 'wakil_ketua', phone: '0812-3456-7813', familyMembers: 3, monthlyIuranPaid: true, iuranUnpaidMonths: 0, unpaidMonthNames: [], jimpitanPaidMonth: 15000, previousMonthsJimpitanDeficit: 0, points: 0 },
   { id: 'w-a14', no: 14, name: 'BAPAK OCHIN/ BAPAK TONO', houseNumber: 'A 14', block: 'A', statusRumah: 'DI HUNI KONTRAK', role: 'warga', phone: '0812-3456-7814', familyMembers: 2, monthlyIuranPaid: true, iuranUnpaidMonths: 0, unpaidMonthNames: [], jimpitanPaidMonth: 15000, previousMonthsJimpitanDeficit: 0, points: 0 },
   { id: 'w-a15', no: 15, name: 'BAPAK FAJAR', houseNumber: 'A 15', block: 'A', statusRumah: 'DI HUNI PEMILIK', role: 'warga', phone: '0812-3456-7815', familyMembers: 3, monthlyIuranPaid: true, iuranUnpaidMonths: 0, unpaidMonthNames: [], jimpitanPaidMonth: 15000, previousMonthsJimpitanDeficit: 0, points: 0 },
   { id: 'w-a16', no: 16, name: 'BAPAK EDI', houseNumber: 'A 16', block: 'A', statusRumah: 'KOSONG (MEMBAYAR IURAN)', role: 'warga', phone: '0812-3456-7816', familyMembers: 1, monthlyIuranPaid: true, iuranUnpaidMonths: 0, unpaidMonthNames: [], jimpitanPaidMonth: 10000, previousMonthsJimpitanDeficit: 5000, points: 0 },
@@ -96,8 +96,8 @@ export const dataPengurusGSS: PengurusInfo[] = [
     name: 'WALUYO',
     houseNumber: 'A 13',
     phone: '0812-3456-7813',
-    role: 'warga',
-    tasks: ['Mendampingi Ketua Paguyuban', 'Koordinasi kegiatan lapangan & kerja bakti warga', 'Penyelesaian perselisihan warga secara musyawarah']
+    role: 'wakil_ketua',
+    tasks: ['Mendampingi Ketua Paguyuban', 'Koordinasi kegiatan lapangan & kerja bakti warga', 'Pencatatan notulensi rapat & penyelesaian musyawarah warga']
   },
   {
     position: 'Bendahara 1',

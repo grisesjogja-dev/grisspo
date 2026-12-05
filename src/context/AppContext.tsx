@@ -65,7 +65,8 @@ import {
   applyJimpitanPaymentToResident,
   revertJimpitanPaymentFromResident,
   isPengurusRole,
-  isResidentLockedByArrears
+  isResidentLockedByArrears,
+  permissions
 } from '../utils/security';
 import { db } from '../services/firebase';
 import {
@@ -625,6 +626,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (parsed && (parsed.houseNumber === 'B 24' || parsed.username === 'GrissB24')) {
           return { ...parsed, role: 'superadmin', name: 'BENI' };
         }
+        if (parsed && (parsed.houseNumber === 'A 13' || parsed.username === 'GrissA13') && (!parsed.role || parsed.role === 'warga')) {
+          return { ...parsed, role: 'wakil_ketua' };
+        }
+        if (parsed && (parsed.houseNumber === 'B 08' || parsed.username === 'GrissB08') && (!parsed.role || parsed.role === 'warga')) {
+          return { ...parsed, role: 'sekretaris' };
+        }
         return parsed;
       } catch {
         return null;
@@ -1066,6 +1073,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (r.houseNumber === 'C 15') return { ...r, role: 'bendahara2' };
             if (r.houseNumber === 'B 23') return { ...r, role: 'admin_inventaris' };
             if (r.houseNumber === 'C 12') return { ...r, role: 'koordinator_kamtibmas' };
+            if (r.houseNumber === 'A 13' && (!r.role || r.role === 'warga')) return { ...r, role: 'wakil_ketua' };
+            if (r.houseNumber === 'B 08' && (!r.role || r.role === 'warga')) return { ...r, role: 'sekretaris' };
             if (r.houseNumber === 'B 25' && (!r.name || r.name.includes('DEWO') || r.name === 'BAPAK DEWO')) return { ...r, name: 'DEWA ANUGRAH SENKI' };
             if (r.houseNumber === 'A 11' && r.role === 'bendahara1') return { ...r, role: 'warga' };
             if (r.houseNumber === 'B 26' && r.role === 'admin_inventaris') return { ...r, role: 'warga' };
@@ -1503,16 +1512,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [deletedIds]);
 
   // Non-destructive merge helpers so Firestore listeners NEVER wipe locally saved/unsynced petugas inputs or Nov 11-12 records
+  const normalizeResidentDefaultRole = (r: Resident): Resident => {
+    const cleanHouse = normalizeHouseKey(r.houseNumber);
+    if (cleanHouse === 'A13' && (!r.role || r.role === 'warga')) {
+      return { ...r, role: 'wakil_ketua' };
+    }
+    if (cleanHouse === 'B08' && (!r.role || r.role === 'warga')) {
+      return { ...r, role: 'sekretaris' };
+    }
+    return r;
+  };
+
   const mergeResidentsList = (cloudList: Resident[], localList: Resident[]): Resident[] => {
     const deletedSet = new Set(deletedIdsRef.current);
     const map = new Map<string, Resident>();
     for (const item of cloudList) {
-      if (item && item.id && !deletedSet.has(item.id)) map.set(item.id, item);
+      if (item && item.id && !deletedSet.has(item.id)) map.set(item.id, normalizeResidentDefaultRole(item));
     }
     for (const localItem of localList) {
       if (!localItem || !localItem.id || deletedSet.has(localItem.id)) continue;
       if (unsyncedDocsRef.current[`warga:${localItem.id}`] || !map.has(localItem.id)) {
-        map.set(localItem.id, localItem);
+        map.set(localItem.id, normalizeResidentDefaultRole(localItem));
       }
     }
     return Array.from(map.values()).sort((a, b) => (a.no || 0) - (b.no || 0));
@@ -3190,10 +3210,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let extractedHouse = '';
     if (cleanUser.startsWith('GRISS')) {
       const rawNum = cleanUser.replace('GRISS', '');
-      if (rawNum === 'SUPERADMIN') {
+      if (rawNum === 'SUPERADMIN' || rawNum === 'KETUA') {
         extractedHouse = 'B 24';
       } else if (rawNum === 'SEKRETARIS') {
         extractedHouse = 'B 08';
+      } else if (rawNum === 'WAKIL' || rawNum === 'WAKILKETUA') {
+        extractedHouse = 'A 13';
       } else if (rawNum.length >= 2) {
         const letter = rawNum[0];
         const num = rawNum.slice(1).padStart(2, '0');
@@ -5607,7 +5629,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     sessionData: Omit<AttendanceSession, 'id' | 'createdAt'>
   ): Promise<void> => {
     const isAdminRole = Boolean(
-      currentUser && ['superadmin', 'sekretaris', 'bendahara1', 'bendahara2', 'admin_inventaris'].includes(currentUser.role)
+      currentUser && ['superadmin', 'ketua', 'wakil_ketua', 'sekretaris', 'bendahara1', 'bendahara2', 'admin_inventaris'].includes(currentUser.role)
     );
 
     // Khusus absensi ronda: hanya petugas ronda di hari tersebut dan admin/pengurus yang berwenang
@@ -5756,12 +5778,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addMeetingNote = async (
     noteData: Omit<MeetingNote, 'id' | 'createdAt'>
   ): Promise<void> => {
+    if (!permissions.canWriteNotulen(currentUser)) {
+      alert('Akses Ditolak: Hak akses menulis notulen hanya dimiliki oleh Superadmin, Ketua, Sekretaris, dan Wakil Ketua!');
+      return;
+    }
     const id = `notulen-${Date.now()}`;
-    const newNote: MeetingNote = {
+    const newNote: MeetingNote = sanitizeForFirestore({
       ...noteData,
       id,
       createdAt: new Date().toISOString()
-    };
+    });
     setMeetingNotes((prev) => [newNote, ...prev]);
     try {
       await setDoc(doc(db, 'notulen_rapat', id), newNote);
@@ -5778,13 +5804,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateMeetingNoteStatus = async (id: string, status: MeetingNoteStatus) => {
+    if (!permissions.canWriteNotulen(currentUser)) {
+      alert('Akses Ditolak: Hak akses mengubah status notulen hanya dimiliki oleh Superadmin, Ketua, Sekretaris, dan Wakil Ketua!');
+      return;
+    }
     const note = meetingNotes.find((n) => n.id === id);
     if (!note) return;
-    const updated: MeetingNote = {
+    const updated: MeetingNote = sanitizeForFirestore({
       ...note,
       status,
       updatedAt: new Date().toISOString()
-    };
+    });
     setMeetingNotes((prev) => prev.map((n) => (n.id === id ? updated : n)));
     try {
       await setDoc(doc(db, 'notulen_rapat', id), updated);
@@ -5794,10 +5824,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateMeetingNote = async (updatedNote: MeetingNote) => {
-    const withTimestamp = {
+    if (!permissions.canWriteNotulen(currentUser)) {
+      alert('Akses Ditolak: Hak akses mengedit notulen hanya dimiliki oleh Superadmin, Ketua, Sekretaris, dan Wakil Ketua!');
+      return;
+    }
+    const withTimestamp = sanitizeForFirestore({
       ...updatedNote,
       updatedAt: new Date().toISOString()
-    };
+    });
     setMeetingNotes((prev) => prev.map((n) => (n.id === updatedNote.id ? withTimestamp : n)));
     try {
       await setDoc(doc(db, 'notulen_rapat', updatedNote.id), withTimestamp);

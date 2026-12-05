@@ -36,6 +36,12 @@ export const ActiveSessionsModal: React.FC<ActiveSessionsModalProps> = ({ isOpen
     switch (role) {
       case 'superadmin':
         return { label: 'SUPERADMIN', bg: 'bg-red-50 text-red-700 border-red-200' };
+      case 'ketua':
+        return { label: 'KETUA PAGUYUBAN', bg: 'bg-rose-50 text-rose-700 border-rose-200' };
+      case 'wakil_ketua':
+        return { label: 'WAKIL KETUA', bg: 'bg-indigo-50 text-indigo-700 border-indigo-200' };
+      case 'sekretaris':
+        return { label: 'SEKRETARIS', bg: 'bg-purple-50 text-purple-700 border-purple-200' };
       case 'bendahara1':
         return { label: 'BENDAHARA 1', bg: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
       case 'bendahara2':

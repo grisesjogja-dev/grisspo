@@ -109,6 +109,10 @@ export const Header: React.FC<HeaderProps> = ({
     switch (role) {
       case 'superadmin':
         return { label: 'SUPERADMIN', bg: 'bg-red-100 text-red-800 border-red-300' };
+      case 'ketua':
+        return { label: 'KETUA PAGUYUBAN', bg: 'bg-rose-100 text-rose-800 border-rose-300' };
+      case 'wakil_ketua':
+        return { label: 'WAKIL KETUA', bg: 'bg-indigo-100 text-indigo-800 border-indigo-300' };
       case 'sekretaris':
         return { label: 'SEKRETARIS', bg: 'bg-purple-100 text-purple-800 border-purple-300' };
       case 'bendahara1':
