@@ -110,28 +110,75 @@ function sanitizeForFirestore<T>(obj: T): T {
 }
 
 export const MEMBER_NAME_ALIASES: Record<string, string[]> = {
-  dewa: ['dewo', 'dewa', 'dewa anugrah senki', 'senki', 'anugrah'],
-  dewo: ['dewa', 'dewo', 'dewa anugrah senki', 'senki', 'anugrah'],
-  'dewa anugrah senki': ['dewa', 'dewo', 'dewa anugrah senki', 'senki', 'anugrah'],
-  senki: ['dewa', 'dewo', 'dewa anugrah senki', 'senki', 'anugrah'],
-  anugrah: ['dewa', 'dewo', 'dewa anugrah senki', 'senki', 'anugrah'],
+  dewa: ['dewo', 'dewa', 'dewa anugrah senki', 'senki', 'anugrah', 'b25', 'b 25'],
+  dewo: ['dewa', 'dewo', 'dewa anugrah senki', 'senki', 'anugrah', 'b25', 'b 25'],
+  'dewa anugrah senki': ['dewa', 'dewo', 'dewa anugrah senki', 'senki', 'anugrah', 'b25', 'b 25'],
+  senki: ['dewa', 'dewo', 'dewa anugrah senki', 'senki', 'anugrah', 'b25', 'b 25'],
+  anugrah: ['dewa', 'dewo', 'dewa anugrah senki', 'senki', 'anugrah', 'b25', 'b 25'],
+  b25: ['dewa', 'dewo', 'dewa anugrah senki', 'senki', 'anugrah', 'b25', 'b 25'],
+  'b 25': ['dewa', 'dewo', 'dewa anugrah senki', 'senki', 'anugrah', 'b25', 'b 25'],
   robi: ['roby', 'robi'],
   roby: ['robi', 'roby']
 };
 
+const B25_MEMBER_TOKENS = new Set([
+  'dewa',
+  'dewo',
+  'dewa anugrah senki',
+  'senki',
+  'anugrah',
+  'b25',
+  'b 25'
+]);
+
 export function normalizeCleanName(name: string): string {
   return (name || '')
-    .replace(/^(bapak|bpk\.?|ibu|mas|mbak)\s+/i, '')
+    .replace(/^(bapak|bpk\.?|pak|ibu|mas|mbak)\s+/i, '')
     .replace(/[^a-zA-Z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
 }
 
+export function extractHouseKeyFromText(text: string): string | null {
+  const match = (text || '').match(/\b([ABC])\s*-?\s*0?(\d{1,2})\b/i);
+  if (!match) return null;
+  const letter = match[1].toUpperCase();
+  const num = match[2].padStart(2, '0');
+  return normalizeHouseKey(`${letter}${num}`);
+}
+
+function getExpandedAliasesForText(cleanText: string): string[] {
+  if (!cleanText) return [];
+  const set = new Set<string>([cleanText]);
+  const directAliases = MEMBER_NAME_ALIASES[cleanText];
+  if (directAliases) {
+    directAliases.forEach((a) => set.add(a));
+  }
+  const tokens = cleanText.split(/\s+/).filter(Boolean);
+  for (const token of tokens) {
+    if (token.length >= 3) {
+      set.add(token);
+      const tokenAliases = MEMBER_NAME_ALIASES[token];
+      if (tokenAliases) {
+        tokenAliases.forEach((a) => set.add(a));
+      }
+    }
+  }
+  return Array.from(set);
+}
+
 export function findResidentByMemberName(memberName: string, residentsList: Resident[]): Resident | undefined {
+  // 0. Embedded or explicit house number match (e.g., "B 25", "B25", "DEWA (B 25)")
+  const embeddedHouseKey = extractHouseKeyFromText(memberName);
+  if (embeddedHouseKey) {
+    const foundByHouse = residentsList.find((r) => normalizeHouseKey(r.houseNumber) === embeddedHouseKey);
+    if (foundByHouse) return foundByHouse;
+  }
+
   const cleanTarget = normalizeCleanName(memberName);
   if (!cleanTarget) return undefined;
-  const aliases = MEMBER_NAME_ALIASES[cleanTarget] || [cleanTarget];
+  const aliases = getExpandedAliasesForText(cleanTarget);
 
   for (const alias of aliases) {
     // 1. Exact match on normalized resident name
@@ -147,7 +194,7 @@ export function findResidentByMemberName(memberName: string, residentsList: Resi
   }
 
   // 3. Fallback: match only if resident word starts with the alias token (whole word token prefix)
-  return residentsList.find((r) => {
+  const foundPrefix = residentsList.find((r) => {
     const resClean = normalizeCleanName(r.name);
     if (!resClean) return false;
     const resWords = resClean.split(/\s+/);
@@ -155,6 +202,69 @@ export function findResidentByMemberName(memberName: string, residentsList: Resi
       return resWords.some((w) => w === alias || (alias.length >= 3 && w.startsWith(alias)));
     });
   });
+  if (foundPrefix) return foundPrefix;
+
+  // 4. House fallback for B25 aliases even if resident name on B 25 was customized in Firestore
+  if (aliases.some((alias) => B25_MEMBER_TOKENS.has(alias))) {
+    return residentsList.find((r) => normalizeHouseKey(r.houseNumber) === 'B25');
+  }
+
+  return undefined;
+}
+
+export function isUserScheduledInRondaMembers(
+  user: Pick<User, 'name' | 'houseNumber'> | null | undefined,
+  members: string[] | undefined,
+  residentsList: Resident[]
+): boolean {
+  if (!user || !Array.isArray(members) || members.length === 0) return false;
+
+  const userHouseKey = normalizeHouseKey(user.houseNumber || '');
+  const userNameClean = normalizeCleanName(user.name || '');
+  const userAliases = getExpandedAliasesForText(userNameClean);
+  if (userHouseKey === 'B25') {
+    B25_MEMBER_TOKENS.forEach((t) => {
+      if (!userAliases.includes(t)) userAliases.push(t);
+    });
+  }
+
+  return members.some((memberName) => {
+    const embeddedHouse = extractHouseKeyFromText(memberName);
+    if (embeddedHouse && userHouseKey && embeddedHouse === userHouseKey) {
+      return true;
+    }
+
+    const memClean = normalizeCleanName(memberName);
+    const memAliases = getExpandedAliasesForText(memClean);
+
+    if (
+      userAliases.some((ua) =>
+        memAliases.some(
+          (ma) =>
+            ua === ma ||
+            (ua.length >= 3 && ma.length >= 3 && (ma.includes(ua) || ua.includes(ma)))
+        )
+      )
+    ) {
+      return true;
+    }
+
+    const res = findResidentByMemberName(memberName, residentsList);
+    if (res && userHouseKey && normalizeHouseKey(res.houseNumber) === userHouseKey) {
+      return true;
+    }
+
+    return false;
+  });
+}
+
+export function isUserAnyRondaOfficer(
+  user: Pick<User, 'name' | 'houseNumber'> | null | undefined,
+  schedule: RondaGroup[],
+  residentsList: Resident[]
+): boolean {
+  if (!user || !Array.isArray(schedule)) return false;
+  return schedule.some((g) => isUserScheduledInRondaMembers(user, g.members, residentsList));
 }
 
 export function getLocalDateString(dateInput: Date = new Date()): string {
@@ -5632,24 +5742,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentUser && ['superadmin', 'ketua', 'wakil_ketua', 'sekretaris', 'bendahara1', 'bendahara2', 'admin_inventaris'].includes(currentUser.role)
     );
 
-    // Khusus absensi ronda: hanya petugas ronda di hari tersebut dan admin/pengurus yang berwenang
+    // Khusus absensi ronda: hanya petugas ronda di hari tersebut, petugas ronda terjadwal, dan admin/pengurus yang berwenang
     if (sessionData.type === 'ronda') {
-      const isDutyToday = (() => {
-        if (!currentUser) return false;
-        const targetDay = sessionData.day || 'Senin';
-        const group = rondaSchedule.find((g) => g.day === targetDay);
-        if (!group) return false;
-        const currentHouseClean = (currentUser.houseNumber || '').replace(/\s+/g, '').toUpperCase();
-        const currentNameClean = normalizeCleanName(currentUser.name || '');
-        return group.members.some((m) => {
-          const mClean = normalizeCleanName(m);
-          if (currentNameClean && (mClean.includes(currentNameClean) || currentNameClean.includes(mClean))) return true;
-          const r = findResidentByMemberName(m, residentsRef.current);
-          return Boolean(r && r.houseNumber.replace(/\s+/g, '').toUpperCase() === currentHouseClean);
-        });
-      })();
+      const targetDay = sessionData.day || 'Senin';
+      const group = rondaSchedule.find((g) => g.day === targetDay);
+      const isDutyToday = isUserScheduledInRondaMembers(currentUser, group?.members, residentsRef.current);
+      const isAnyOfficer = isUserAnyRondaOfficer(currentUser, rondaSchedule, residentsRef.current);
 
-      if (!isAdminRole && !isDutyToday) {
+      if (!isAdminRole && !isDutyToday && !isAnyOfficer) {
         throw new Error(
           'Akses Dibatasi: Khusus hanya petugas ronda pada hari tersebut dan admin/pengurus yang berhak melakukan absensi ronda.'
         );

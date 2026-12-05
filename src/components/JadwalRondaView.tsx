@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useApp, defaultGuestUser } from '../context/AppContext';
+import { useApp, defaultGuestUser, isUserScheduledInRondaMembers } from '../context/AppContext';
 import { DayOfWeek } from '../types';
 import { DetailToggle } from './DetailToggle';
 import {
@@ -135,9 +135,7 @@ export const JadwalRondaView: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
         {rondaSchedule.map((group) => {
           const isToday = group.day === todayDay;
-          const isUserInGroup = group.members.some((m) =>
-            currentUser.name.toUpperCase().includes(m)
-          );
+          const isUserInGroup = isUserScheduledInRondaMembers(currentUser, group.members, residents);
 
           return (
             <div
@@ -170,7 +168,7 @@ export const JadwalRondaView: React.FC = () => {
                     Anggota Petugas Ronda:
                   </span>
                   {group.members.map((member, idx) => {
-                    const isCurrentUser = currentUser.name.toUpperCase().includes(member);
+                    const isCurrentUser = isUserScheduledInRondaMembers(currentUser, [member], residents);
                     return (
                       <div
                         key={idx}

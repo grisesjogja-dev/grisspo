@@ -1,5 +1,11 @@
 import React, { useState, useMemo, useRef } from 'react';
-import { useApp, findResidentByMemberName, normalizeCleanName, MEMBER_NAME_ALIASES } from '../context/AppContext';
+import {
+  useApp,
+  findResidentByMemberName,
+  normalizeCleanName,
+  isUserScheduledInRondaMembers,
+  isUserAnyRondaOfficer
+} from '../context/AppContext';
 import { DayOfWeek, JimpitDailyReport, Resident } from '../types';
 import {
   exportJimpitanReportToExcel,
@@ -127,9 +133,36 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
   const [selectedDay, setSelectedDay] = useState<DayOfWeek>(getDayName(todayStr));
   const [collectorName, setCollectorName] = useState<string>(
-    currentUser?.name ? `${currentUser.name} (${currentUser.houseNumber})` : 'Petugas Ronda'
+    currentUser?.name
+      ? `${getResidentNameByHouse(currentUser.houseNumber, currentUser.name)} (${currentUser.houseNumber})`
+      : 'Petugas Ronda'
   );
   const [notes, setNotes] = useState<string>('Portal ditutup dan dikunci pukul 21.00 WIB. Pendopo disapu bersih.');
+
+  const lastSyncedCollectorUserRef = useRef<string | null>(currentUser?.id ?? null);
+
+  // Pastikan pilihan "Petugas Ronda Hari Ini" selalu sinkron dengan akun warga yang login
+  React.useEffect(() => {
+    if (!currentUser) {
+      lastSyncedCollectorUserRef.current = null;
+      return;
+    }
+    const expectedLabel = `${getResidentNameByHouse(currentUser.houseNumber, currentUser.name)} (${currentUser.houseNumber})`;
+    const validResidentLabels = new Set(
+      residents.map((r) => `${getResidentNameByHouse(r.houseNumber, r.name)} (${r.houseNumber})`)
+    );
+    const validDutyMembers = new Set(rondaSchedule.flatMap((g) => g.members));
+    const userChanged = lastSyncedCollectorUserRef.current !== currentUser.id;
+    if (
+      userChanged ||
+      !collectorName ||
+      collectorName === 'Petugas Ronda' ||
+      (!validResidentLabels.has(collectorName) && !validDutyMembers.has(collectorName))
+    ) {
+      lastSyncedCollectorUserRef.current = currentUser.id;
+      setCollectorName(expectedLabel);
+    }
+  }, [currentUser?.id, currentUser?.name, currentUser?.houseNumber, residents, rondaSchedule, collectorName]);
 
   // Block filter for resident checklist in input
   const [blockFilter, setBlockFilter] = useState<'ALL' | 'A' | 'B' | 'C'>('ALL');
@@ -199,51 +232,23 @@ export const JimpitanView: React.FC<JimpitanViewProps> = ({ onOpenLogin }) => {
   // Khusus hanya petugas ronda di hari tersebut dan admin yang bisa melakukan absensi ronda
   const isAdminRole = useMemo(() => {
     if (!currentUser) return false;
-    return ['superadmin', 'sekretaris', 'bendahara1', 'bendahara2', 'admin_inventaris'].includes(currentUser.role);
+    return [
+      'superadmin',
+      'ketua',
+      'wakil_ketua',
+      'sekretaris',
+      'bendahara1',
+      'bendahara2',
+      'admin_inventaris'
+    ].includes(currentUser.role);
   }, [currentUser]);
 
   const isDutyOfficerToday = useMemo(() => {
-    if (!currentUser || !dutyGroup) return false;
-    const currentHouseClean = (currentUser.houseNumber || '').replace(/\s+/g, '').toUpperCase();
-    const currentNameClean = normalizeCleanName(currentUser.name || '');
-
-    return dutyGroup.members.some((memberName) => {
-      const memClean = normalizeCleanName(memberName);
-      // 1. Direct name match
-      if (currentNameClean && (memClean.includes(currentNameClean) || currentNameClean.includes(memClean))) {
-        return true;
-      }
-      // 2. Check resident record matching memberName (with nickname alias support)
-      const res = findResidentByMemberName(memberName, residents);
-      if (res && res.houseNumber.replace(/\s+/g, '').toUpperCase() === currentHouseClean) {
-        return true;
-      }
-      return false;
-    });
+    return isUserScheduledInRondaMembers(currentUser, dutyGroup?.members, residents);
   }, [currentUser, dutyGroup, residents]);
 
   const isAnyRondaOfficer = useMemo(() => {
-    if (!currentUser) return false;
-    const currentHouseClean = (currentUser.houseNumber || '').replace(/\s+/g, '').toUpperCase();
-    const currentNameClean = normalizeCleanName(currentUser.name || '');
-
-    return rondaSchedule.some((g) =>
-      g.members.some((memberName) => {
-        const memClean = normalizeCleanName(memberName);
-        const aliases = MEMBER_NAME_ALIASES[memClean] || [memClean];
-        if (aliases.some((alias) => currentNameClean.includes(alias) || alias.includes(currentNameClean))) {
-          return true;
-        }
-        if (currentNameClean && (memClean.includes(currentNameClean) || currentNameClean.includes(memClean))) {
-          return true;
-        }
-        const res = findResidentByMemberName(memberName, residents);
-        if (res && res.houseNumber.replace(/\s+/g, '').toUpperCase() === currentHouseClean) {
-          return true;
-        }
-        return false;
-      })
-    );
+    return isUserAnyRondaOfficer(currentUser, rondaSchedule, residents);
   }, [currentUser, rondaSchedule, residents]);
 
   const canDoRondaAttendance = isAdminRole || isDutyOfficerToday || isAnyRondaOfficer;
