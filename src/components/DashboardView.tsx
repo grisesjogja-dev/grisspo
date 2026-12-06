@@ -1814,7 +1814,7 @@ Email Resmi Pengurus: grises.jogja@gmail.com`;
                 Rp {totalIncome.toLocaleString('id-ID')}
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
-                Iuran, Sampah, Jimpitan, Fasum, Sumbangan & Saldo Awal
+                Iuran, Sampah, Jimpitan, Fasum & Sumbangan
               </div>
             </div>
 

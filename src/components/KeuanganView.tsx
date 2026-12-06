@@ -5,6 +5,8 @@ import { DetailToggle } from './DetailToggle';
 import { exportFinanceToPDF, exportFinanceToExcel, exportMonthlyKasSummaryPDF } from '../utils/exportUtils';
 import { permissions, verifyTransactionIntegrity, getResidentJimpitanTarget, isResidentJimpitanObliged, findResidentForPayment } from '../utils/security';
 import { computePaguyubanIuranArrearsSummary, IURAN_DEADLINE_TEXT } from '../utils/iuran';
+import { getCurrentWibMonthKey } from '../utils/jimpitan';
+import { computeOverallCashSummary, computeMonthlyCashReport } from '../utils/finance';
 import {
   ReceiptText,
   TrendingUp,
@@ -38,6 +40,7 @@ export const KeuanganView: React.FC = () => {
   const {
     residents,
     transactions,
+    currentBalance,
     addTransaction,
     deleteTransaction,
     updateTransaction,
@@ -58,6 +61,7 @@ export const KeuanganView: React.FC = () => {
   // Monthly Report Generator State
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
+    set.add(getCurrentWibMonthKey());
     set.add('2026-11');
     set.add('2026-10');
     set.add('2026-09');
@@ -69,133 +73,26 @@ export const KeuanganView: React.FC = () => {
     return Array.from(set).sort().reverse();
   }, [transactions]);
 
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
-    const nowWib = new Date(Date.now() + 7 * 60 * 60 * 1000 + new Date().getTimezoneOffset() * 60 * 1000);
-    return `${nowWib.getFullYear()}-${String(nowWib.getMonth() + 1).padStart(2, '0')}`;
-  });
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentWibMonthKey());
   const [showMonthlyBreakdownTable, setShowMonthlyBreakdownTable] = useState(false);
   const [showIuranArrearsTable, setShowIuranArrearsTable] = useState(false);
 
   const iuranArrearsSummary = useMemo(() => computePaguyubanIuranArrearsSummary(residents), [residents]);
 
-  // Automatic monthly cash flow summary generator
-  const monthlyReportData = useMemo(() => {
-    const [yearStr, monthStr] = selectedMonth.split('-');
-    const monthNum = parseInt(monthStr, 10);
-    const yearNum = parseInt(yearStr, 10);
+  // Automatic monthly cash flow summary generator (for selectedMonth)
+  const monthlyReportData = useMemo(
+    () => computeMonthlyCashReport(transactions, selectedMonth, iuranArrearsSummary),
+    [transactions, selectedMonth, iuranArrearsSummary]
+  );
 
-    const monthNames = [
-      'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-    ];
-    const monthName = `${monthNames[monthNum - 1] || 'Bulan'} ${yearNum}`;
-
-    const startDateStr = `${selectedMonth}-01`;
-    const monthTrx = transactions.filter((t) => t.date && t.date.startsWith(selectedMonth));
-
-    // Saldo awal: sum of all transactions before this month's 1st day
-    let initialBalance = 0;
-    transactions.forEach((t) => {
-      if (t.date && t.date < startDateStr) {
-        const cleanType = String(t.type || '').trim().toLowerCase();
-        const amt = Number(t.amount) || 0;
-        if (cleanType === 'pemasukan' || cleanType === 'income') {
-          initialBalance += amt;
-        } else if (cleanType === 'pengeluaran' || cleanType === 'expense') {
-          initialBalance -= amt;
-        }
-      }
-    });
-
-    const incomeMap: Record<string, { amount: number; count: number }> = {};
-    const expenseMap: Record<string, { amount: number; count: number }> = {};
-    let mIncome = 0;
-    let mExpense = 0;
-
-    monthTrx.forEach((t) => {
-      const cleanType = String(t.type || '').trim().toLowerCase();
-      const amt = Number(t.amount) || 0;
-      const cat = String(t.category || 'Lain-lain Pemasukan').trim();
-
-      if (cleanType === 'pemasukan' || cleanType === 'income') {
-        const catLower = cat.toLowerCase();
-        const descLower = String(t.description || '').toLowerCase();
-        const isSaldoAwal = catLower.includes('saldo') || descLower.includes('saldo kas awal');
-        let shouldCount = true;
-        if (isSaldoAwal && selectedMonth !== '2026-11') {
-          shouldCount = false;
-        }
-        if (shouldCount) {
-          mIncome += amt;
-          if (!incomeMap[cat]) incomeMap[cat] = { amount: 0, count: 0 };
-          incomeMap[cat].amount += amt;
-          incomeMap[cat].count += 1;
-        }
-      } else if (cleanType === 'pengeluaran' || cleanType === 'expense') {
-        mExpense += amt;
-        if (!expenseMap[cat]) expenseMap[cat] = { amount: 0, count: 0 };
-        expenseMap[cat].amount += amt;
-        expenseMap[cat].count += 1;
-      }
-    });
-
-    const incomeCategories = Object.entries(incomeMap)
-      .map(([category, info]) => ({
-        category,
-        amount: info.amount,
-        count: info.count
-      }))
-      .sort((a, b) => b.amount - a.amount);
-
-    const expenseCategories = Object.entries(expenseMap)
-      .map(([category, info]) => ({
-        category,
-        amount: info.amount,
-        count: info.count
-      }))
-      .sort((a, b) => b.amount - a.amount);
-
-    const netSurplus = mIncome - mExpense;
-    const finalBalance = initialBalance + netSurplus;
-
-    return {
-      monthKey: selectedMonth,
-      monthName,
-      initialBalance,
-      totalIncome: mIncome,
-      totalExpense: mExpense,
-      netSurplus,
-      finalBalance,
-      incomeCategories,
-      expenseCategories,
-      transactions: monthTrx,
-      totalTransactionCount: monthTrx.length,
-      iuranArrearsSummary
-    };
-  }, [transactions, selectedMonth, iuranArrearsSummary]);
-
-  // 1. Comprehensive calculation based on selected month (monthlyReportData):
-  // Saldo Awal is previous month's ending balance; income/expense start at 0 and accumulate with transactions.
+  // Overall audited cash summary across all reconciled transactions (100% synced with DashboardView Saldo Kas Per Hari Ini & full-kas exports)
   const auditedTotals = useMemo(() => {
-    const incomeByCat: Record<string, number> = {};
-    const expenseByCat: Record<string, number> = {};
-
-    monthlyReportData.incomeCategories.forEach(c => {
-      incomeByCat[c.category] = c.amount;
-    });
-    monthlyReportData.expenseCategories.forEach(c => {
-      expenseByCat[c.category] = c.amount;
-    });
-
+    const summary = computeOverallCashSummary(transactions);
     return {
-      totalIncome: monthlyReportData.totalIncome,
-      totalExpense: monthlyReportData.totalExpense,
-      currentBalance: monthlyReportData.finalBalance,
-      saldoAwal: monthlyReportData.initialBalance,
-      incomeMap: incomeByCat,
-      expenseMap: expenseByCat
+      ...summary,
+      currentBalance
     };
-  }, [monthlyReportData]);
+  }, [transactions, currentBalance]);
 
   // Add Transaction Modal
   const [showAddModal, setShowAddModal] = useState(false);

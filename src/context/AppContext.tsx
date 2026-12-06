@@ -91,6 +91,13 @@ import {
   getResidentIuranBreakdown,
   IURAN_DEADLINE_TEXT
 } from '../utils/iuran';
+import {
+  computeOverallCashSummary,
+  computeMonthlyCashReport,
+  isAutoCarryoverSaldoTransaction,
+  isSaldoAwalTransaction,
+  getTransactionDateStr
+} from '../utils/finance';
 
 // Helper to recursively remove undefined values before writing to Firestore
 function sanitizeForFirestore<T>(obj: T): T {
@@ -358,18 +365,56 @@ export function buildReconciledTransactions(
   const seenIds = new Set<string>();
 
   for (const t of baseTransactions) {
-    if (!t || !t.id || LEGACY_FAKE_SEED_IDS.has(t.id) || deletedSet.has(t.id) || seenIds.has(t.id)) continue;
+    if (
+      !t ||
+      !t.id ||
+      LEGACY_FAKE_SEED_IDS.has(t.id) ||
+      deletedSet.has(t.id) ||
+      seenIds.has(t.id) ||
+      isAutoCarryoverSaldoTransaction(t)
+    ) {
+      continue;
+    }
     seenIds.add(t.id);
     const rawType = String(t.type || '').trim().toLowerCase();
     const cleanType = (rawType === 'pengeluaran' || rawType === 'expense' ? 'pengeluaran' : 'pemasukan') as
       | 'pemasukan'
       | 'pengeluaran';
+    const normalizedCat = normalizeTransactionCategory({ ...t, type: cleanType });
+    const fixedAmount =
+      t.id === 'trx-saldo-awal-3123818' ? 3123818 : Number(t.amount) || 0;
     result.push({
       ...t,
       type: cleanType,
-      amount: Number(t.amount) || 0,
-      category: normalizeTransactionCategory({ ...t, type: cleanType })
+      amount: fixedAmount,
+      category: normalizedCat
     });
+  }
+
+  // Ensure the 2026-11-01 opening Saldo Kas Awal (Rp 3.123.818) is always anchored unless explicitly deleted
+  if (!deletedSet.has('trx-saldo-awal-3123818') && !seenIds.has('trx-saldo-awal-3123818')) {
+    const hasNovOpeningSaldo = result.some(
+      (t) =>
+        isSaldoAwalTransaction(t) &&
+        !isAutoCarryoverSaldoTransaction(t) &&
+        getTransactionDateStr(t).startsWith('2026-11')
+    );
+    if (!hasNovOpeningSaldo) {
+      seenIds.add('trx-saldo-awal-3123818');
+      result.push({
+        id: 'trx-saldo-awal-3123818',
+        type: 'pemasukan',
+        category: 'Saldo Kas Awal',
+        amount: 3123818,
+        date: '2026-11-01',
+        description: 'Saldo Kas Awal Paguyuban GSS 1',
+        recordedBy: 'Superadmin (Beni B 24)',
+        userRole: 'superadmin',
+        encryptedHash: 'hash-saldo-awal-3123818',
+        isAnomaly: false,
+        timestamp: new Date('2026-11-01T12:00:00').getTime()
+      });
+    }
   }
 
   for (const receipt of receipts) {
@@ -1282,22 +1327,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const saved = localStorage.getItem('grisspo_transactions');
     let base: Transaction[] = saved ? JSON.parse(saved) : initialTransactions;
 
-    let foundSaldo = false;
-    base = base.map((t) => {
-      const catL = String(t.category || '').toLowerCase();
-      const descL = String(t.description || '').toLowerCase();
-      if (catL.includes('saldo') || descL.includes('saldo kas awal')) {
-        foundSaldo = true;
-        return {
-          ...t,
-          amount: 3123818,
-          category: 'Saldo Kas Awal'
-        };
-      }
-      return t;
-    });
+    let foundOpeningSaldo = false;
+    base = base
+      .filter((t) => t && t.id && !isAutoCarryoverSaldoTransaction(t))
+      .map((t) => {
+        const cleanCat = normalizeTransactionCategory(t);
+        if (
+          t.id === 'trx-saldo-awal-3123818' ||
+          (isSaldoAwalTransaction({ category: cleanCat, description: t.description }) &&
+            getTransactionDateStr(t).startsWith('2026-11'))
+        ) {
+          foundOpeningSaldo = true;
+          return {
+            ...t,
+            amount: t.id === 'trx-saldo-awal-3123818' ? 3123818 : Number(t.amount) || 0,
+            category: 'Saldo Kas Awal'
+          };
+        }
+        return t;
+      });
 
-    if (!foundSaldo) {
+    if (!foundOpeningSaldo && !initialDeletedIds.includes('trx-saldo-awal-3123818')) {
       base = [
         {
           id: 'trx-saldo-awal-3123818',
@@ -1323,7 +1373,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const cleanType = (rawType === 'pengeluaran' || rawType === 'expense' ? 'pengeluaran' : 'pemasukan') as 'pemasukan' | 'pengeluaran';
         return {
           ...t,
-          amount: Number(t.amount) || 0,
+          amount: t.id === 'trx-saldo-awal-3123818' ? 3123818 : Number(t.amount) || 0,
           type: cleanType,
           category: normalizeTransactionCategory({ ...t, type: cleanType })
         };
@@ -1648,29 +1698,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return Array.from(map.values()).sort((a, b) => (a.no || 0) - (b.no || 0));
   };
 
-  const mergeTransactionsList = (cloudList: Transaction[], localList: Transaction[]): Transaction[] => {
+  const mergeTransactionsList = (
+    cloudList: Transaction[],
+    localList: Transaction[],
+    cloudLoaded: boolean = false
+  ): Transaction[] => {
     const deletedSet = new Set(deletedIdsRef.current);
     const map = new Map<string, Transaction>();
     for (const item of cloudList) {
-      if (item && item.id && !LEGACY_FAKE_SEED_IDS.has(item.id) && !deletedSet.has(item.id)) {
+      if (
+        item &&
+        item.id &&
+        !LEGACY_FAKE_SEED_IDS.has(item.id) &&
+        !deletedSet.has(item.id) &&
+        !isAutoCarryoverSaldoTransaction(item)
+      ) {
         const rawType = String(item.type || '').trim().toLowerCase();
         const cleanType = (rawType === 'pengeluaran' || rawType === 'expense' ? 'pengeluaran' : 'pemasukan') as 'pemasukan' | 'pengeluaran';
         map.set(item.id, {
           ...item,
-          amount: Number(item.amount) || 0,
+          amount: item.id === 'trx-saldo-awal-3123818' ? 3123818 : Number(item.amount) || 0,
           type: cleanType,
           category: normalizeTransactionCategory({ ...item, type: cleanType })
         });
       }
     }
     for (const localItem of localList) {
-      if (!localItem || !localItem.id || LEGACY_FAKE_SEED_IDS.has(localItem.id) || deletedSet.has(localItem.id)) continue;
-      if (unsyncedDocsRef.current[`keuangan_transaksi:${localItem.id}`] || !map.has(localItem.id)) {
+      if (
+        !localItem ||
+        !localItem.id ||
+        LEGACY_FAKE_SEED_IDS.has(localItem.id) ||
+        deletedSet.has(localItem.id) ||
+        isAutoCarryoverSaldoTransaction(localItem)
+      ) {
+        continue;
+      }
+      const isUnsynced = Boolean(unsyncedDocsRef.current[`keuangan_transaksi:${localItem.id}`]);
+      const isAnchorOpeningSaldo = localItem.id === 'trx-saldo-awal-3123818';
+      if (isUnsynced || isAnchorOpeningSaldo || (!cloudLoaded && !map.has(localItem.id))) {
         const rawType = String(localItem.type || '').trim().toLowerCase();
         const cleanType = (rawType === 'pengeluaran' || rawType === 'expense' ? 'pengeluaran' : 'pemasukan') as 'pemasukan' | 'pengeluaran';
         map.set(localItem.id, {
           ...localItem,
-          amount: Number(localItem.amount) || 0,
+          amount: localItem.id === 'trx-saldo-awal-3123818' ? 3123818 : Number(localItem.amount) || 0,
           type: cleanType,
           category: normalizeTransactionCategory({ ...localItem, type: cleanType })
         });
@@ -1684,7 +1754,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  const mergeJimpitList = (cloudList: JimpitDailyReport[], localList: JimpitDailyReport[]): JimpitDailyReport[] => {
+  const mergeJimpitList = (
+    cloudList: JimpitDailyReport[],
+    localList: JimpitDailyReport[],
+    cloudLoaded: boolean = false
+  ): JimpitDailyReport[] => {
     const deletedSet = new Set(deletedIdsRef.current);
     const map = new Map<string, JimpitDailyReport>();
     for (const item of cloudList) {
@@ -1692,7 +1766,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     for (const localItem of localList) {
       if (!localItem || !localItem.id || LEGACY_FAKE_SEED_IDS.has(localItem.id) || deletedSet.has(localItem.id)) continue;
-      if (unsyncedDocsRef.current[`jimpitan_records:${localItem.id}`] || !map.has(localItem.id)) {
+      if (unsyncedDocsRef.current[`jimpitan_records:${localItem.id}`] || (!cloudLoaded && !map.has(localItem.id))) {
         map.set(localItem.id, localItem);
       }
     }
@@ -1729,7 +1803,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  const mergeReceiptsList = (cloudList: PaymentReceipt[], localList: PaymentReceipt[]): PaymentReceipt[] => {
+  const mergeReceiptsList = (
+    cloudList: PaymentReceipt[],
+    localList: PaymentReceipt[],
+    cloudLoaded: boolean = false
+  ): PaymentReceipt[] => {
     const deletedSet = new Set(deletedIdsRef.current);
     const isReceiptDeleted = (item: PaymentReceipt) => {
       const stripped = (item.id || '').replace(/^receipt-/, '');
@@ -1748,7 +1826,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     for (const localItem of localList) {
       if (!localItem || !localItem.id || isReceiptDeleted(localItem)) continue;
-      if (unsyncedDocsRef.current[`pembayaran_kwitansi:${localItem.id}`] || !map.has(localItem.id)) {
+      if (unsyncedDocsRef.current[`pembayaran_kwitansi:${localItem.id}`] || (!cloudLoaded && !map.has(localItem.id))) {
         map.set(localItem.id, localItem);
       }
     }
@@ -1915,11 +1993,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           purgeLegacyFakeSeedDocOnce('keuangan_transaksi', d.id).catch(() => {});
           return;
         }
+        const data = d.data() as Transaction;
+        if (isAutoCarryoverSaldoTransaction({ ...data, id: d.id })) {
+          return;
+        }
+        if (deletedIdsRef.current.includes(d.id)) {
+          return;
+        }
         cloudTrxIds.add(d.id);
-        cloudTrx.push(d.data() as Transaction);
+        cloudTrx.push(data);
       });
       cloudTrxIdsRef.current = cloudTrxIds;
-      const mergedTrx = mergeTransactionsList(cloudTrx, transactionsRef.current);
+      const mergedTrx = mergeTransactionsList(cloudTrx, transactionsRef.current, cloudTrx.length > 0);
       transactionsRef.current = mergedTrx;
       setTransactions(mergedTrx);
       localStorage.setItem('grisspo_transactions', JSON.stringify(mergedTrx));
@@ -1936,7 +2021,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cloudJimpit.push(d.data() as JimpitDailyReport);
       });
       cloudJimpitIdsRef.current = cloudJimpitIds;
-      const mergedJimpit = mergeJimpitList(cloudJimpit, jimpitReportsRef.current);
+      const mergedJimpit = mergeJimpitList(cloudJimpit, jimpitReportsRef.current, cloudJimpit.length > 0);
       jimpitReportsRef.current = mergedJimpit;
       setJimpitReports(mergedJimpit);
       localStorage.setItem('grisspo_jimpit_reports', JSON.stringify(mergedJimpit));
@@ -1957,7 +2042,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const cloudRec: PaymentReceipt[] = [];
       receiptSnap.forEach((d) => cloudRec.push(d.data() as PaymentReceipt));
-      const mergedRec = mergeReceiptsList(cloudRec, paymentReceiptsRef.current);
+      const mergedRec = mergeReceiptsList(cloudRec, paymentReceiptsRef.current, cloudRec.length > 0);
       paymentReceiptsRef.current = mergedRec;
       setPaymentReceipts(mergedRec);
       localStorage.setItem('grisspo_payment_receipts', JSON.stringify(mergedRec));
@@ -2153,7 +2238,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         console.warn('Firestore warga listener error:', err.message);
       });
 
-      // 2. Transactions listener (non-destructive merge + purge legacy fake seed trx)
+      // 2. Transactions listener (non-destructive merge + purge legacy fake seed & auto-carryover saldo)
       unsubTransactions = onSnapshot(collection(db, 'keuangan_transaksi'), (snapshot) => {
         const cloudTrx: Transaction[] = [];
         const cloudTrxIds = new Set<string>();
@@ -2162,15 +2247,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             purgeLegacyFakeSeedDocOnce('keuangan_transaksi', d.id).catch(() => {});
             return;
           }
+          const data = d.data() as Transaction;
+          if (isAutoCarryoverSaldoTransaction({ ...data, id: d.id })) {
+            return;
+          }
           if (deletedIdsRef.current.includes(d.id)) {
             cleanupDeletedDocOnce('keuangan_transaksi', d.id);
           } else {
             cloudTrxIds.add(d.id);
-            cloudTrx.push(d.data() as Transaction);
+            cloudTrx.push(data);
           }
         });
         cloudTrxIdsRef.current = cloudTrxIds;
-        const merged = mergeTransactionsList(cloudTrx, transactionsRef.current);
+        const merged = mergeTransactionsList(cloudTrx, transactionsRef.current, cloudTrx.length > 0);
         transactionsRef.current = merged;
         setTransactions(merged);
         localStorage.setItem('grisspo_transactions', JSON.stringify(merged));
@@ -2199,7 +2288,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         });
         cloudJimpitIdsRef.current = cloudJimpitIds;
-        const merged = mergeJimpitList(cloudJimpit, jimpitReportsRef.current);
+        const merged = mergeJimpitList(cloudJimpit, jimpitReportsRef.current, cloudJimpit.length > 0);
         jimpitReportsRef.current = merged;
         setJimpitReports(merged);
         localStorage.setItem('grisspo_jimpit_reports', JSON.stringify(merged));
@@ -2399,7 +2488,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             cleanupDeletedDocOnce('pembayaran_kwitansi', d.id);
           }
         });
-        const merged = mergeReceiptsList(cloudReceipts, paymentReceiptsRef.current);
+        const merged = mergeReceiptsList(cloudReceipts, paymentReceiptsRef.current, cloudReceipts.length > 0);
         paymentReceiptsRef.current = merged;
         setPaymentReceipts(merged);
         localStorage.setItem('grisspo_payment_receipts', JSON.stringify(merged));
@@ -2637,19 +2726,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem('grisspo_transactions', JSON.stringify(transactions));
   }, [transactions]);
 
-  // Deduplicate and cleanup any duplicate "Saldo Kas Awal" records (strictly 1 per month)
+  // Deduplicate any genuine "Saldo Kas Awal" records (strictly 1 per month) after cloud data loads
   const hasCleanedSaldoDuplicatesRef = useRef<boolean>(false);
   useEffect(() => {
-    if (hasCleanedSaldoDuplicatesRef.current || transactions.length === 0) return;
+    if (!hasLoadedTrxFromCloudRef.current || hasCleanedSaldoDuplicatesRef.current || transactions.length === 0) return;
 
     const saldoTrxByMonth = new Map<string, Transaction[]>();
     let foundDup = false;
 
     transactions.forEach((t) => {
-      const cat = String(t.category || '').toLowerCase();
-      const desc = String(t.description || '').toLowerCase();
-      const isSaldo = cat.includes('saldo') || desc.includes('saldo kas awal');
-      if (isSaldo && t.date && t.date.length >= 7) {
+      if (isAutoCarryoverSaldoTransaction(t)) return;
+      if (isSaldoAwalTransaction(t) && t.date && t.date.length >= 7) {
         const monthKey = t.date.slice(0, 7);
         const list = saldoTrxByMonth.get(monthKey) || [];
         if (list.length > 0) foundDup = true;
@@ -2672,10 +2759,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
 
       if (duplicateIds.length > 0) {
-        const newTrxs = transactions.filter(t => !duplicateIds.includes(t.id));
+        const newTrxs = transactions.filter((t) => !duplicateIds.includes(t.id));
         setTransactions(newTrxs);
         localStorage.setItem('grisspo_transactions', JSON.stringify(newTrxs));
-        duplicateIds.forEach(id => {
+        duplicateIds.forEach((id) => {
           deleteDoc(doc(db, 'keuangan_transaksi', id)).catch(() => {});
         });
       }
@@ -3210,77 +3297,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [reconciledTransactions, residents]);
 
-  // Current active month key calculation
-  const currentMonthKey = useMemo(() => {
-    const nowWib = new Date(Date.now() + 7 * 60 * 60 * 1000 + new Date().getTimezoneOffset() * 60 * 1000);
-    const currSysMonth = `${nowWib.getFullYear()}-${String(nowWib.getMonth() + 1).padStart(2, '0')}`;
-    const months = new Set<string>();
-    months.add(currSysMonth);
-    reconciledTransactions.forEach(t => {
-      if (t.date && t.date.length >= 7) months.add(t.date.slice(0, 7));
-    });
-    const sortedMonths = Array.from(months).sort();
-    return sortedMonths[sortedMonths.length - 1] || currSysMonth;
-  }, [reconciledTransactions]);
+  // Current active WIB month key and synchronized cash totals (single source of truth across Dashboard, Keuangan & Exports)
+  const currentMonthKey = useMemo(() => getCurrentWibMonthKey(), []);
 
-  const currentMonthTransactions = useMemo(() => {
-    return reconciledTransactions.filter(t => t.date && t.date.startsWith(currentMonthKey));
-  }, [reconciledTransactions, currentMonthKey]);
+  const currentMonthCashReport = useMemo(
+    () => computeMonthlyCashReport(reconciledTransactions, currentMonthKey),
+    [reconciledTransactions, currentMonthKey]
+  );
 
-  // Saldo Awal for current month: equals previous month ending balance (or Saldo Kas Awal transaction for this month)
-  const saldoAwalTotal = useMemo(() => {
-    const saldoTrx = reconciledTransactions.find(t => {
-      const cat = String(t.category || '').toLowerCase();
-      const desc = String(t.description || '').toLowerCase();
-      return (cat.includes('saldo') || desc.includes('saldo kas awal')) && t.date && t.date.startsWith(currentMonthKey);
-    });
-    if (saldoTrx) return Number(saldoTrx.amount) || 0;
+  const overallCashSummary = useMemo(
+    () => computeOverallCashSummary(reconciledTransactions),
+    [reconciledTransactions]
+  );
 
-    const startDateStr = `${currentMonthKey}-01`;
-    let prevBal = 0;
-    reconciledTransactions.forEach(t => {
-      if (t.date && t.date < startDateStr) {
-        const tp = String(t.type || '').trim().toLowerCase();
-        const amt = Number(t.amount) || 0;
-        if (tp === 'pemasukan' || tp === 'income') prevBal += amt;
-        else if (tp === 'pengeluaran' || tp === 'expense') prevBal -= amt;
-      }
-    });
-    return prevBal;
-  }, [reconciledTransactions, currentMonthKey]);
-
-  const totalIncome = useMemo(() => {
-    let inc = 0;
-    currentMonthTransactions.forEach(t => {
-      const tp = String(t.type || '').trim().toLowerCase();
-      const cat = String(t.category || '').toLowerCase();
-      const desc = String(t.description || '').toLowerCase();
-      if (tp === 'pemasukan' || tp === 'income') {
-        const isSaldoAwal = cat.includes('saldo') || desc.includes('saldo kas awal');
-        if (isSaldoAwal) {
-          if (currentMonthKey === '2026-11') {
-            inc += Number(t.amount) || 0;
-          }
-        } else {
-          inc += Number(t.amount) || 0;
-        }
-      }
-    });
-    return inc;
-  }, [currentMonthTransactions, currentMonthKey]);
-
-  const totalExpense = useMemo(() => {
-    let exp = 0;
-    currentMonthTransactions.forEach(t => {
-      const tp = String(t.type || '').trim().toLowerCase();
-      if (tp === 'pengeluaran' || tp === 'expense') {
-        exp += Number(t.amount) || 0;
-      }
-    });
-    return exp;
-  }, [currentMonthTransactions]);
-
-  const currentBalance = saldoAwalTotal + totalIncome - totalExpense;
+  const totalIncome = currentMonthCashReport.totalIncome;
+  const totalExpense = currentMonthCashReport.totalExpense;
+  const currentBalance = overallCashSummary.currentBalance;
 
   // Strict Password Validator
   // Rule: Setiap memilih role atau login wajib memasukkan password masing-masing. Jika sudah mengganti password baru, wajib menggunakan password baru tersebut.
