@@ -1,9 +1,9 @@
 import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
 import { Transaction, JimpitDailyReport, Resident } from '../types';
-import { getResidentJimpitanTarget } from './security';
+import { getResidentJimpitanTarget, getResidentMonthlyFee, getResidentUnpaidMonthsCount } from './security';
 import { MonthlyJimpitanSnapshot } from './jimpitan';
-import { PaguyubanIuranArrearsSummary } from './iuran';
+import { PaguyubanIuranArrearsSummary, getResidentIuranBreakdown } from './iuran';
 
 /**
  * Export Financial Transactions to clean PDF
@@ -1203,5 +1203,335 @@ export function exportMonthlyKasSummaryPDF(data: MonthlyKasSummaryData) {
 
   doc.save(`Laporan_Kas_Bulanan_GSS_${data.monthKey}.pdf`);
 }
+
+/**
+ * Export Data Warga Perumahan Griya Sedayu Selaras 1 to Excel (.xlsx)
+ */
+export function exportResidentsToExcel(
+  residents: Resident[],
+  arrearsSummary?: PaguyubanIuranArrearsSummary,
+  filterLabel?: string
+) {
+  const rows: Record<string, string | number>[] = residents.map((r, idx) => {
+    const fee = getResidentMonthlyFee(r);
+    const unpaid = getResidentUnpaidMonthsCount(r);
+    const partialPaid = Math.max(0, Number(r.partialIuranCreditRp) || 0);
+    const arrearsNominal = fee > 0 ? Math.max(0, unpaid * fee - partialPaid) : 0;
+    const jimpitTarget = getResidentJimpitanTarget(r);
+    const breakdown = getResidentIuranBreakdown(r);
+    const roleLabel = (r.role || 'warga').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+
+    return {
+      No: idx + 1,
+      'No. Rumah': r.houseNumber,
+      Blok: `Blok ${r.block}`,
+      'Nama Kepala Keluarga / Warga': r.name,
+      'Anggota Keluarga': r.familyMembers || 0,
+      'Status Rumah': r.statusRumah,
+      'Kategori Kewajiban Iuran': fee > 0 ? breakdown.categoryLabel : 'Non-Wajib Iuran (Rp 0)',
+      'Tarif Iuran / Bln (Rp)': fee,
+      'Status Iuran':
+        fee === 0
+          ? 'Non-Wajib Iuran'
+          : arrearsNominal > 0
+          ? `Tunggakan ${unpaid} Bulan`
+          : 'Lunas',
+      'Tunggakan Iuran (Rp)': arrearsNominal,
+      'Bulan Menunggak': (r.unpaidMonthNames || []).join(', ') || '-',
+      'Target Jimpitan / Bln (Rp)': jimpitTarget,
+      'Kurang Jimpitan Lalu (Rp)': r.previousMonthsJimpitanDeficit || 0,
+      'Berkas Kependudukan (KTP/KK)': r.berkasKependudukan ? 'Sudah Serah' : 'Belum Serah',
+      'Role Akses': roleLabel,
+      'GRISS-Poin': r.points || 0,
+      'Kontak WhatsApp': r.phone && r.phone !== '-' ? r.phone : '-'
+    };
+  });
+
+  const totalArrears = rows.reduce((sum, item) => sum + (Number(item['Tunggakan Iuran (Rp)']) || 0), 0);
+  const berkasLengkap = residents.filter((r) => !!r.berkasKependudukan).length;
+
+  rows.push({
+    No: 0,
+    'No. Rumah': 'TOTAL',
+    Blok: filterLabel || 'Semua Blok',
+    'Nama Kepala Keluarga / Warga': `${residents.length} Rumah`,
+    'Anggota Keluarga': residents.reduce((sum, r) => sum + (Number(r.familyMembers) || 0), 0),
+    'Status Rumah': `Berkas Lengkap: ${berkasLengkap}/${residents.length}`,
+    'Kategori Kewajiban Iuran': 'Rekapitulasi Data Warga Perum GSS 1',
+    'Tarif Iuran / Bln (Rp)': rows.reduce((sum, item) => sum + (Number(item['Tarif Iuran / Bln (Rp)']) || 0), 0),
+    'Status Iuran': '-',
+    'Tunggakan Iuran (Rp)': totalArrears,
+    'Bulan Menunggak': '-',
+    'Target Jimpitan / Bln (Rp)': rows.reduce((sum, item) => sum + (Number(item['Target Jimpitan / Bln (Rp)']) || 0), 0),
+    'Kurang Jimpitan Lalu (Rp)': rows.reduce((sum, item) => sum + (Number(item['Kurang Jimpitan Lalu (Rp)']) || 0), 0),
+    'Berkas Kependudukan (KTP/KK)': `${berkasLengkap} Lengkap`,
+    'Role Akses': '-',
+    'GRISS-Poin': rows.reduce((sum, item) => sum + (Number(item['GRISS-Poin']) || 0), 0),
+    'Kontak WhatsApp': '-'
+  });
+
+  const worksheet = XLSX.utils.json_to_sheet(rows);
+  worksheet['!cols'] = [
+    { wch: 5 },  // No
+    { wch: 11 }, // No. Rumah
+    { wch: 10 }, // Blok
+    { wch: 28 }, // Nama
+    { wch: 16 }, // Anggota Keluarga
+    { wch: 30 }, // Status Rumah
+    { wch: 34 }, // Kategori Iuran
+    { wch: 18 }, // Tarif Iuran
+    { wch: 18 }, // Status Iuran
+    { wch: 18 }, // Tunggakan
+    { wch: 26 }, // Bulan Menunggak
+    { wch: 20 }, // Target Jimpitan
+    { wch: 20 }, // Kurang Jimpitan
+    { wch: 24 }, // Berkas
+    { wch: 18 }, // Role
+    { wch: 12 }, // GRISS-Poin
+    { wch: 18 }  // Kontak WA
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Data Warga GSS');
+
+  if (arrearsSummary && arrearsSummary.rows.length > 0) {
+    const arrearsRows = arrearsSummary.rows.map((row, idx) => ({
+      No: idx + 1,
+      'No. Rumah': row.resident.houseNumber,
+      'Nama Warga': row.resident.name,
+      'Status Rumah': row.resident.statusRumah,
+      'Kategori Kewajiban': row.breakdown.categoryLabel,
+      'No. WhatsApp': row.resident.phone || '-',
+      'Lama (Bln)': row.unpaidMonths,
+      'Bulan Menunggak': row.unpaidMonthNames.join(', '),
+      'Total Tunggakan (Rp)': row.totalArrears
+    }));
+    const arrearsSheet = XLSX.utils.json_to_sheet(arrearsRows);
+    arrearsSheet['!cols'] = [
+      { wch: 5 },
+      { wch: 11 },
+      { wch: 26 },
+      { wch: 28 },
+      { wch: 34 },
+      { wch: 18 },
+      { wch: 12 },
+      { wch: 28 },
+      { wch: 20 }
+    ];
+    XLSX.utils.book_append_sheet(workbook, arrearsSheet, 'Rekap Tunggakan Iuran');
+  }
+
+  XLSX.writeFile(workbook, `Data_Warga_GSS_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+/**
+ * Export Data Warga Perumahan Griya Sedayu Selaras 1 to clean Landscape PDF
+ */
+export function exportResidentsToPDF(
+  residents: Resident[],
+  filterLabel?: string
+) {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth(); // 297mm
+
+  // Header
+  doc.setFillColor(6, 78, 59); // Emerald 900
+  doc.rect(0, 0, pageWidth, 28, 'F');
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(15);
+  doc.setFont('helvetica', 'bold');
+  doc.text('GRISSPO - DATABASE KEPENDUDUKAN WARGA PERUM GSS 1', pageWidth / 2, 11.5, { align: 'center' });
+
+  doc.setFontSize(9.5);
+  doc.setFont('helvetica', 'normal');
+  doc.text('Perumahan Griya Sedayu Selaras 1 - Bantul, D.I. Yogyakarta', pageWidth / 2, 17.5, { align: 'center' });
+  doc.text(
+    `Cakupan Data: ${filterLabel || `Semua Warga (${residents.length} Rumah)`} | Dicetak: ${new Date().toLocaleDateString('id-ID')}`,
+    pageWidth / 2,
+    23,
+    { align: 'center' }
+  );
+
+  // Summary KPI Cards (4 boxes across landscape width)
+  const dihuniCount = residents.filter(
+    (r) =>
+      r.statusRumah === 'DI HUNI PEMILIK' ||
+      r.statusRumah === 'DI HUNI PEMILIK (JIMPIT BULANAN)' ||
+      r.statusRumah === 'DI HUNI KONTRAK'
+  ).length;
+  const berkasLengkapCount = residents.filter((r) => !!r.berkasKependudukan).length;
+  const berkasBelumCount = residents.length - berkasLengkapCount;
+  const totalTunggakanIuran = residents.reduce((sum, r) => {
+    const fee = getResidentMonthlyFee(r);
+    const unpaid = getResidentUnpaidMonthsCount(r);
+    const partial = Math.max(0, Number(r.partialIuranCreditRp) || 0);
+    return sum + (fee > 0 ? Math.max(0, unpaid * fee - partial) : 0);
+  }, 0);
+
+  let y = 34;
+  const gap = 5;
+  const boxW = (pageWidth - 28 - gap * 3) / 4;
+
+  // Box 1: Total Unit
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(148, 163, 184);
+  doc.rect(14, y, boxW, 15, 'FD');
+  doc.setFontSize(8);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(71, 85, 105);
+  doc.text('TOTAL UNIT TERFILTER', 17, y + 5);
+  doc.setFontSize(11);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`${residents.length} Rumah (${dihuniCount} Dihuni)`, 17, y + 11.5);
+
+  // Box 2: Berkas Lengkap
+  const x2 = 14 + boxW + gap;
+  doc.setFillColor(240, 253, 244);
+  doc.setDrawColor(34, 197, 94);
+  doc.rect(x2, y, boxW, 15, 'FD');
+  doc.setFontSize(8);
+  doc.setTextColor(22, 101, 52);
+  doc.text('BERKAS KTP & KK LENGKAP', x2 + 3, y + 5);
+  doc.setFontSize(11);
+  doc.text(`${berkasLengkapCount} Rumah`, x2 + 3, y + 11.5);
+
+  // Box 3: Belum Serah Berkas
+  const x3 = 14 + (boxW + gap) * 2;
+  doc.setFillColor(255, 251, 235);
+  doc.setDrawColor(245, 158, 11);
+  doc.rect(x3, y, boxW, 15, 'FD');
+  doc.setFontSize(8);
+  doc.setTextColor(180, 83, 9);
+  doc.text('BELUM SERAH BERKAS', x3 + 3, y + 5);
+  doc.setFontSize(11);
+  doc.text(`${berkasBelumCount} Rumah`, x3 + 3, y + 11.5);
+
+  // Box 4: Total Tunggakan Iuran
+  const x4 = 14 + (boxW + gap) * 3;
+  doc.setFillColor(254, 242, 242);
+  doc.setDrawColor(239, 68, 68);
+  doc.rect(x4, y, boxW, 15, 'FD');
+  doc.setFontSize(8);
+  doc.setTextColor(153, 27, 27);
+  doc.text('TOTAL TUNGGAKAN IURAN', x4 + 3, y + 5);
+  doc.setFontSize(11);
+  doc.text(`Rp ${totalTunggakanIuran.toLocaleString('id-ID')}`, x4 + 3, y + 11.5);
+
+  const drawTableHeader = (topY: number) => {
+    doc.setFillColor(241, 245, 249);
+    doc.rect(14, topY, pageWidth - 28, 7.5, 'F');
+    doc.setFontSize(8);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(51, 65, 85);
+    doc.text('No', 16, topY + 5);
+    doc.text('Rumah', 25, topY + 5);
+    doc.text('Nama Warga / KK', 42, topY + 5);
+    doc.text('Status Hunian', 98, topY + 5);
+    doc.text('Kewajiban Iuran & Status', 152, topY + 5);
+    doc.text('Berkas', 222, topY + 5);
+    doc.text('Role', 244, topY + 5);
+    doc.text('No. WhatsApp', pageWidth - 16, topY + 5, { align: 'right' });
+  };
+
+  y = 55;
+  drawTableHeader(y);
+  y += 9.5;
+  doc.setFont('helvetica', 'normal');
+
+  residents.forEach((r, idx) => {
+    const fee = getResidentMonthlyFee(r);
+    const unpaid = getResidentUnpaidMonthsCount(r);
+    const partial = Math.max(0, Number(r.partialIuranCreditRp) || 0);
+    const arrearsNominal = fee > 0 ? Math.max(0, unpaid * fee - partial) : 0;
+    const iuranText =
+      fee === 0
+        ? 'Non-Wajib Iuran (Rp 0)'
+        : arrearsNominal > 0
+        ? `Rp ${fee.toLocaleString('id-ID')} | Tunggakan ${unpaid} bln (Rp ${arrearsNominal.toLocaleString('id-ID')})`
+        : `Rp ${fee.toLocaleString('id-ID')} | Lunas`;
+
+    const nameLines = doc.splitTextToSize(r.name, 52);
+    const statusLines = doc.splitTextToSize(r.statusRumah, 50);
+    const iuranLines = doc.splitTextToSize(iuranText, 66);
+    const lineCount = Math.max(1, nameLines.length, statusLines.length, iuranLines.length);
+    const rowHeight = lineCount * 4.2 + 3.5;
+
+    if (y + rowHeight > 186) {
+      doc.addPage();
+      y = 18;
+      drawTableHeader(y);
+      y += 9.5;
+      doc.setFont('helvetica', 'normal');
+    }
+
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(String(idx + 1), 16, y + 3.5);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(r.houseNumber, 25, y + 3.5);
+
+    doc.setFont('helvetica', 'bold');
+    nameLines.forEach((line: string, li: number) => {
+      doc.text(line, 42, y + 3.5 + li * 4);
+    });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(51, 65, 85);
+    statusLines.forEach((line: string, li: number) => {
+      doc.text(line, 98, y + 3.5 + li * 4);
+    });
+
+    if (arrearsNominal > 0) {
+      doc.setTextColor(185, 28, 28);
+    } else if (fee > 0) {
+      doc.setTextColor(22, 101, 52);
+    } else {
+      doc.setTextColor(71, 85, 105);
+    }
+    iuranLines.forEach((line: string, li: number) => {
+      doc.text(line, 152, y + 3.5 + li * 4);
+    });
+
+    if (r.berkasKependudukan) {
+      doc.setTextColor(22, 101, 52);
+      doc.text('Sudah Serah', 222, y + 3.5);
+    } else {
+      doc.setTextColor(180, 83, 9);
+      doc.text('Belum Serah', 222, y + 3.5);
+    }
+
+    doc.setTextColor(71, 85, 105);
+    const roleShort = (r.role || 'warga').replace(/_/g, ' ');
+    doc.text(roleShort.length > 13 ? roleShort.slice(0, 13) + '.' : roleShort, 244, y + 3.5);
+
+    doc.text(r.phone && r.phone !== '-' ? r.phone : '-', pageWidth - 16, y + 3.5, { align: 'right' });
+
+    doc.setDrawColor(241, 245, 249);
+    doc.line(14, y + rowHeight - 1.5, pageWidth - 14, y + rowHeight - 1.5);
+    y += rowHeight;
+  });
+
+  // Footer
+  if (y > 175) {
+    doc.addPage();
+    y = 20;
+  } else {
+    y += 8;
+  }
+  doc.setFontSize(7.5);
+  doc.setTextColor(148, 163, 184);
+  doc.text(
+    'Dokumen ini di-generate otomatis oleh Portal Digital GRISSPO - Database Kependudukan Perumahan Griya Sedayu Selaras 1',
+    pageWidth / 2,
+    y,
+    { align: 'center' }
+  );
+
+  doc.save(`Data_Warga_GSS_${new Date().toISOString().slice(0, 10)}.pdf`);
+}
+
 
 

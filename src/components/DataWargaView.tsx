@@ -5,6 +5,7 @@ import { permissions, getResidentMonthlyFee, getResidentJimpitanTarget, isPengur
 import { computeMonthlyJimpitanSnapshot, getCurrentWibMonthKey } from '../utils/jimpitan';
 import { computePaguyubanIuranArrearsSummary, getResidentIuranBreakdown, IURAN_DEADLINE_TEXT } from '../utils/iuran';
 import { DetailToggle } from './DetailToggle';
+import { exportResidentsToExcel, exportResidentsToPDF } from '../utils/exportUtils';
 import {
   Users,
   Search,
@@ -30,7 +31,9 @@ import {
   FileWarning,
   CheckSquare,
   Square,
-  FileText
+  FileText,
+  FileDown,
+  FileSpreadsheet
 } from 'lucide-react';
 
 export const DataWargaView: React.FC = () => {
@@ -210,6 +213,52 @@ export const DataWargaView: React.FC = () => {
     return tunggakanFilter === 'CRITICAL' ? iuranArrearsSummary.criticalRows : iuranArrearsSummary.rows;
   }, [iuranArrearsSummary, tunggakanFilter]);
 
+  const activeExportScope = useMemo(() => {
+    if (wargaTab === 'tunggakan') {
+      const targetList = displayedDelinquentRows.map((row) => row.resident);
+      const label =
+        tunggakanFilter === 'CRITICAL'
+          ? `Tunggakan >= 2 Bulan (${targetList.length} Rumah)`
+          : `Semua Warga Menunggak (${targetList.length} Rumah)`;
+      return { list: targetList, label };
+    }
+    const parts: string[] = [];
+    parts.push(selectedBlock === 'ALL' ? 'Semua Blok' : `Blok ${selectedBlock}`);
+    if (selectedStatus !== 'ALL') parts.push(selectedStatus);
+    if (filterBerkas === 'LENGKAP') parts.push('Berkas Lengkap');
+    if (filterBerkas === 'BELUM') parts.push('Belum Serah Berkas');
+    if (searchQuery.trim()) parts.push(`Cari: "${searchQuery.trim()}"`);
+    return {
+      list: filteredResidents,
+      label: `${parts.join(' • ')} (${filteredResidents.length} Rumah)`
+    };
+  }, [
+    wargaTab,
+    displayedDelinquentRows,
+    tunggakanFilter,
+    selectedBlock,
+    selectedStatus,
+    filterBerkas,
+    searchQuery,
+    filteredResidents
+  ]);
+
+  const handleDownloadResidentsExcel = () => {
+    if (activeExportScope.list.length === 0) {
+      alert('Tidak ada data warga yang sesuai filter untuk diunduh.');
+      return;
+    }
+    exportResidentsToExcel(activeExportScope.list, iuranArrearsSummary, activeExportScope.label);
+  };
+
+  const handleDownloadResidentsPDF = () => {
+    if (activeExportScope.list.length === 0) {
+      alert('Tidak ada data warga yang sesuai filter untuk diunduh.');
+      return;
+    }
+    exportResidentsToPDF(activeExportScope.list, activeExportScope.label);
+  };
+
   const handleSendWhatsAppWarning = async (res: Resident) => {
     if (!canSendWhatsAppWarning) {
       alert('Akses Ditolak: Hanya pengurus yang dapat mengirim notifikasi WhatsApp kepada warga penunggak iuran.');
@@ -363,6 +412,26 @@ export const DataWargaView: React.FC = () => {
           </DetailToggle>
 
           <div className="mt-5 flex flex-wrap gap-2.5 items-center">
+            <button
+              type="button"
+              onClick={handleDownloadResidentsExcel}
+              className="px-4 py-2.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl shadow-md flex items-center gap-1.5 transition"
+              title="Download Data Warga dalam format Excel (.xlsx)"
+            >
+              <FileSpreadsheet size={15} />
+              <span>Download Excel ({activeExportScope.list.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadResidentsPDF}
+              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl shadow-md flex items-center gap-1.5 transition"
+              title="Download Data Warga dalam format PDF"
+            >
+              <FileDown size={15} />
+              <span>Download PDF ({activeExportScope.list.length})</span>
+            </button>
+
             {canEditOrDelete ? (
               <>
                 <button
@@ -419,7 +488,7 @@ export const DataWargaView: React.FC = () => {
                 <span>
                   {isPengurus
                     ? 'Mode Lihat Pengurus: Perubahan master data warga hanya diizinkan untuk Superadmin'
-                    : 'Mode View-Only (Warga): Anda hanya dapat melihat daftar warga. Kirim notif WA & perubahan data khusus Pengurus.'}
+                    : 'Mode View-Only (Warga): Anda hanya dapat melihat & mengunduh daftar warga. Kirim notif WA & perubahan data khusus Pengurus.'}
                 </span>
               </div>
             )}
